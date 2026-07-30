@@ -1,0 +1,31 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+  --color-port-bg: #f8f8f8;
+  --color-port-line: #d4d4d4;
+  --color-port-node: #a3a3a3;
+  --color-port-node-active: #171717;
+  --color-port-crane: #525252;
+  --color-port-block: #e5e5e5;
+  --color-port-road: #d4d4d4;
+  --color-agv-active: #171717;
+  --color-agv-charging: #a3a3a3;
+  --color-agv-maintenance: #dc2626;
+  --color-astar-open: #3b82f6;
+  --color-astar-closed: #d1d5db;
+  --color-astar-current: #f59e0b;
+  --color-astar-path: #171717;
+}
+
+body {
+  margin: 0;
+  background: var(--color-port-bg);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-mono {
+  font-family: var(--font-mono);
+}

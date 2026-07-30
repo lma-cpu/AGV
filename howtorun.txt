@@ -1,0 +1,10 @@
+How to run
+# Start both:
+./start.sh
+
+# Or individually:
+source backend/.venv/bin/activate && uvicorn backend.main:app --port 8000 --reload
+cd frontend && npm run dev
+Frontend: http://localhost:5173  
+Backend API: http://localhost:8000/docs  
+AI features require Ollama at localhost:11434 (configurable in Settings)
