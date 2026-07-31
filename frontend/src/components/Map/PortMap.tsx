@@ -1,21 +1,16 @@
 import { useMemo, useState, useEffect, useRef, useCallback } from "react";
 import { useStore } from "../../stores/useStore";
 import { X, HelpCircle, Search } from "lucide-react";
-import { batteryColor, isChargingOrRouting } from "../../helpers/battery";
-
 const MAP_W = 1050;
 const MAP_H = 560;
-const AREA_ICONS = [
-  { id: "quay", x: 170, y: 28, icon: "⚓", label: "QUAY" },
-  { id: "yard", x: 15, y: 118, icon: "🗺️", label: "YARD" },
-];
+const WAYPOINT_LABEL_MIN_ZOOM = 1.5;
 const BLOCK_AREAS = [
-  { x: 85, y: 165, w: 110, h: 110, label: "Block A", icon: "🧱" },
-  { x: 335, y: 165, w: 110, h: 110, label: "Block B", icon: "📥" },
-  { x: 585, y: 165, w: 110, h: 110, label: "Block C", icon: "📤" },
-  { x: 85, y: 305, w: 110, h: 110, label: "Block D", icon: "🗂️" },
-  { x: 335, y: 305, w: 110, h: 110, label: "Block E", icon: "🧭" },
-  { x: 585, y: 305, w: 110, h: 110, label: "Block F", icon: "🚚" },
+  { x: 85, y: 165, w: 110, h: 110, label: "Block A" },
+  { x: 335, y: 165, w: 110, h: 110, label: "Block B" },
+  { x: 585, y: 165, w: 110, h: 110, label: "Block C" },
+  { x: 85, y: 305, w: 110, h: 110, label: "Block D" },
+  { x: 335, y: 305, w: 110, h: 110, label: "Block E" },
+  { x: 585, y: 305, w: 110, h: 110, label: "Block F" },
 ];
 const nodes = [
   "QC-1", "QC-2", "QC-3",
@@ -25,41 +20,39 @@ const nodes = [
   "Gate", "Warehouse", "Charge-1", "Charge-2", "Charge-3",
 ];
 
-  function nodeColor(type: string): string {
-    switch (type) {
-      case "crane": return "#525252";
-      case "charging": return "#16a34a";
-      case "gate": return "#ca8a04";
-      case "warehouse": return "#6366f1";
-      case "block": return "#a3a3a3";
-      default: return "#d4d4d4";
-    }
+function nodeColor(type: string): string {
+  switch (type) {
+    case "crane": return "#525252";
+    case "charging": return "#16a34a";
+    case "gate": return "#ca8a04";
+    case "warehouse": return "#6366f1";
+    case "block": return "#a3a3a3";
+    default: return "#d4d4d4";
   }
+}
 
-  function agvColor(status: string): string {
-    switch (status) {
-      case "en_route": return "#171717";
-      case "charging": return "#a3a3a3";
-      case "maintenance": return "#dc2626";
-      default: return "#525252";
-    }
+function agvColor(status: string): string {
+  switch (status) {
+    case "en_route": return "#171717";
+    case "charging": return "#a3a3a3";
+    case "maintenance": return "#dc2626";
+    default: return "#525252";
   }
+}
 
-  function congestionColor(c: number): string {
-    if (c === 0) return "#d4d4d4";
-    if (c === 1) return "#f59e0b";
-    if (c === 2) return "#ea580c";
-    return "#dc2626";
-  }
+function congestionColor(c: number): string {
+  if (c === 0) return "#d4d4d4";
+  if (c === 1) return "#f59e0b";
+  if (c === 2) return "#ea580c";
+  return "#dc2626";
+}
 
 export default function PortMap() {
   const {
     graph, fleet, selectedAgvId, selectAgv,
     astroPopupOpen, setAstroPopupOpen,
     setGraph, setFleet, setEvents, setTasks,
-    setPrologExplanation, setSearchPath, setSearchSteps,
-    setNodesExpanded, setPlanningTimeMs, setComparisonResult,
-    setDijkstraPath, setDijkstraSteps,
+    setPrologExplanation,
     startNode, endNode, setStartNode, setEndNode,
   } = useStore();
 
@@ -99,9 +92,10 @@ export default function PortMap() {
     return m;
   }, [fleet]);
 
-  const runSearch = useCallback(async (s?: string, g?: string) => {
+  const runSearch = useCallback(async (s?: string, g?: string, includeDijkstra?: boolean) => {
     const start = s || localStart;
     const goal = g || localEnd;
+    const withDijkstra = includeDijkstra ?? localDijkstra;
     try {
       const resp = await fetch(`/api/path/astar?start=${start}&goal=${goal}`);
       const data = await resp.json();
@@ -109,26 +103,19 @@ export default function PortMap() {
       setLocalSteps(data.steps || []);
       setLocalNodesExpanded(data.nodes_expanded || 0);
       setLocalTimeMs(data.planning_time_ms || 0);
-      setSearchPath(data.path || []);
-      setSearchSteps(data.steps || []);
-      setNodesExpanded(data.nodes_expanded || 0);
-      setPlanningTimeMs(data.planning_time_ms || 0);
       setStartNode(start);
       setEndNode(goal);
 
-      if (localDijkstra) {
+      if (withDijkstra) {
         const resp2 = await fetch(`/api/path/dijkstra?start=${start}&goal=${goal}`);
         const data2 = await resp2.json();
         setLocalComparison({ path: data2.path || [], cost: data2.cost, nodes_expanded: data2.nodes_expanded });
         setLocalDijkPath(data2.path || []);
-        setComparisonResult({ path: data2.path || [], cost: data2.cost, nodes_expanded: data2.nodes_expanded });
-        setDijkstraPath(data2.path || []);
-        setDijkstraSteps(data2.steps || []);
       }
     } catch {
       console.error("Search failed");
     }
-  }, [localDijkstra, localEnd, localStart, setComparisonResult, setDijkstraPath, setDijkstraSteps, setEndNode, setLocalComparison, setLocalDijkPath, setLocalNodesExpanded, setLocalPath, setLocalSteps, setLocalTimeMs, setNodesExpanded, setPlanningTimeMs, setSearchPath, setSearchSteps, setStartNode]);
+  }, [localDijkstra, localEnd, localStart, setEndNode, setStartNode]);
 
   useEffect(() => {
     const apiBase = typeof window !== "undefined" && (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1")
@@ -297,46 +284,29 @@ export default function PortMap() {
         }}
       >
         <g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
-        {/* Zone backgrounds */}
-        <rect x={140} y={10} width={780} height={70} rx="6" fill="#fafafa" stroke="#e5e5e5" strokeWidth="1" />
-        <rect x={25} y={100} width={1000} height={370} rx="6" fill="#f5f5f5" stroke="#e5e5e5" strokeWidth="1" />
-
-        {/* Area icons */}
-        {AREA_ICONS.map((area) => (
-          <g key={area.id}>
-            <rect x={area.x - 22} y={area.y - 13} width={44} height={26} rx="13" fill="#ffffff" stroke="#d4d4d4" strokeWidth="1" opacity={0.95} />
-            <text x={area.x - 10} y={area.y + 1} textAnchor="middle" dominantBaseline="middle" fontSize="10">{area.icon}</text>
-            <text x={area.x - 1} y={area.y + 1} textAnchor="start" dominantBaseline="middle" fontSize="8" fill="#737373" fontFamily="var(--font-mono)" fontWeight="600">
-              {area.label}
-            </text>
-          </g>
-        ))}
+        {/* Area labels */}
+        <text x={530} y={14} textAnchor="middle" fontSize="8" fill="#a3a3a3" fontFamily="var(--font-mono)" fontWeight="600">QUAY</text>
+        <text x={12} y={110} textAnchor="start" fontSize="8" fill="#a3a3a3" fontFamily="var(--font-mono)" fontWeight="600">YARD</text>
 
         {/* Block backgrounds */}
         {BLOCK_AREAS.map((b) => (
           <g key={b.label}>
-            <rect x={b.x} y={b.y} width={b.w} height={b.h} rx="4" fill="#f0f0f0" stroke="#d4d4d4" strokeWidth="1" />
-            <text x={b.x + b.w / 2} y={b.y + b.h / 2 - 12} textAnchor="middle" dominantBaseline="middle" fontSize="12">
-              {b.icon}
-            </text>
-            <text x={b.x + b.w / 2} y={b.y + b.h / 2} textAnchor="middle" dominantBaseline="middle" fontSize="11" fill="#737373" fontFamily="var(--font-mono)">
+            <rect x={b.x} y={b.y} width={b.w} height={b.h} rx="4" fill="#f5f5f5" stroke="#e5e5e5" strokeWidth="1" />
+            <text x={b.x + b.w / 2} y={b.y + b.h / 2} textAnchor="middle" dominantBaseline="middle" fontSize="10" fill="#a3a3a3" fontFamily="var(--font-mono)" fontWeight="600">
               {b.label}
             </text>
           </g>
         ))}
 
         {/* Facility labels */}
-        <rect x={785} y={505} width={190} height={40} rx="4" fill="#f0fdf4" stroke="#bbf7d0" strokeWidth="1" />
-        <text x={808} y={523} textAnchor="middle" fontSize="10">⚡</text>
-        <text x={880} y={523} textAnchor="middle" fontSize="8" fill="#16a34a" fontFamily="var(--font-mono)" fontWeight="600">CHARGING STATION</text>
-        <text x={880} y={537} textAnchor="middle" fontSize="7" fill="#86efac" fontFamily="var(--font-mono)">Charge-1 / Charge-2 / Charge-3</text>
-        <rect x={420} y={505} width={60} height={40} rx="4" fill="#eef2ff" stroke="#c7d2fe" strokeWidth="1" />
-        <text x={433} y={527} textAnchor="middle" fontSize="10">🏭</text>
-        <text x={450} y={527} textAnchor="middle" fontSize="9" fill="#6366f1" fontFamily="var(--font-mono)" fontWeight="600">WH</text>
-        <rect x={15} y={505} width={70} height={40} rx="4" fill="#fefce8" stroke="#fde68a" strokeWidth="1" />
-        <text x={30} y={523} textAnchor="middle" fontSize="10">🚪</text>
-        <text x={50} y={523} textAnchor="middle" fontSize="8" fill="#ca8a04" fontFamily="var(--font-mono)" fontWeight="600">Gate</text>
-        <text x={50} y={537} textAnchor="middle" fontSize="7" fill="#fde68a" fontFamily="var(--font-mono)">Exit/Entry</text>
+        <rect x={785} y={505} width={190} height={30} rx="4" fill="#f0fdf4" stroke="#bbf7d0" strokeWidth="1" />
+        <text x={880} y={522} textAnchor="middle" fontSize="8" fill="#16a34a" fontFamily="var(--font-mono)" fontWeight="600">CHARGING STATION</text>
+        <text x={880} y={532} textAnchor="middle" fontSize="6" fill="#86efac" fontFamily="var(--font-mono)">Charge-1 / Charge-2 / Charge-3</text>
+        <rect x={15} y={505} width={70} height={30} rx="4" fill="#fefce8" stroke="#fde68a" strokeWidth="1" />
+        <text x={50} y={518} textAnchor="middle" fontSize="8" fill="#ca8a04" fontFamily="var(--font-mono)" fontWeight="600">GATE</text>
+        <text x={50} y={528} textAnchor="middle" fontSize="6" fill="#fde68a" fontFamily="var(--font-mono)">Exit / Entry</text>
+        <rect x={420} y={505} width={40} height={30} rx="4" fill="#eef2ff" stroke="#c7d2fe" strokeWidth="1" />
+        <text x={440} y={522} textAnchor="middle" fontSize="8" fill="#6366f1" fontFamily="var(--font-mono)" fontWeight="600">WH</text>
 
         {/* Edges */}
         {graph.edges.map((e) => {
@@ -421,23 +391,30 @@ export default function PortMap() {
         })}
 
         {/* Nodes */}
-        {graph.nodes.map((n) => (
-          <g key={n.id}>
-            <circle cx={n.x} cy={n.y}
-              r={n.type === "crane" ? 6 : n.type === "waypoint" ? 4 : 5}
-              fill={nodeColor(n.type)} stroke="#fff" strokeWidth={1.5}
-              className="cursor-pointer"
-              data-no-pan="true"
-              onClick={(e) => { e.stopPropagation(); selectAgv(fleet.find(a => a.current_node === n.id)?.id || null); }}
-              onMouseEnter={(e) => { const r = svgRef.current?.getBoundingClientRect(); if (r) setHoverInfo({ x: e.clientX - r.left, y: e.clientY - r.top, content: `${n.id} (${n.type})` }); }}
-              onMouseLeave={() => setHoverInfo(null)}
-            />
-            <text x={n.x} y={n.y - 10} textAnchor="middle" fontSize="8" fill="#737373" fontFamily="var(--font-mono)" fontWeight="500"
-              opacity={n.type === "waypoint" ? 0.5 : 1}>
-              {n.id}
-            </text>
-          </g>
-        ))}
+        {graph.nodes.map((n) => {
+          const isWaypoint = n.type === "waypoint";
+          const showLabel = !isWaypoint && n.type !== "charging" && n.type !== "gate" && n.type !== "warehouse";
+          const showWaypointLabel = isWaypoint && zoom >= WAYPOINT_LABEL_MIN_ZOOM;
+          return (
+            <g key={n.id}>
+              <circle cx={n.x} cy={n.y}
+                r={n.type === "crane" ? 6 : isWaypoint ? 4 : 5}
+                fill={nodeColor(n.type)} stroke="#fff" strokeWidth={1.5}
+                className="cursor-pointer"
+                data-no-pan="true"
+                onClick={(e) => { e.stopPropagation(); selectAgv(fleet.find(a => a.current_node === n.id)?.id || null); }}
+                onMouseEnter={(e) => { const r = svgRef.current?.getBoundingClientRect(); if (r) setHoverInfo({ x: e.clientX - r.left, y: e.clientY - r.top, content: `${n.id} (${n.type})` }); }}
+                onMouseLeave={() => setHoverInfo(null)}
+              />
+              {(showLabel || showWaypointLabel) && (
+                <text x={n.x} y={n.y - 10} textAnchor="middle" fontSize="8" fill="#737373" fontFamily="var(--font-mono)" fontWeight="500"
+                  opacity={isWaypoint ? 0.5 : 1}>
+                  {n.id}
+                </text>
+              )}
+            </g>
+          );
+        })}
 
         {/* AGVs */}
         {fleet.map((agv) => (
@@ -453,28 +430,9 @@ export default function PortMap() {
             <text x={agv.x} y={agv.y + 1} textAnchor="middle" dominantBaseline="middle" fontSize="7" fill="#fff" fontFamily="var(--font-mono)" fontWeight="600">
               {agv.id.replace("AGV-", "")}
             </text>
-            <rect x={agv.x - 6} y={agv.y + 9} width={12} height={2} rx={1} fill="#e5e5e5" />
-            <rect x={agv.x - 6} y={agv.y + 9} width={Math.max(0, 12 * agv.battery / 100)} height={2} rx={1}
-              fill={batteryColor(agv.battery)} />
-            {isChargingOrRouting(agv) && (
-              <text x={agv.x + 9} y={agv.y - 7} textAnchor="middle" fontSize="8" fill="#f59e0b" fontFamily="var(--font-mono)">
-                ⚡
-              </text>
-            )}
           </g>
         ))}
 
-        {/* Charging station nodes */}
-        {["Charge-1", "Charge-2", "Charge-3"].map((id) => {
-          const n = nodeMap.get(id);
-          if (!n) return null;
-          return (
-            <g key={id}>
-              <rect x={n.x - 14} y={n.y - 10} width={28} height={20} rx="4" fill="#f0fdf4" stroke="#86efac" strokeWidth="1" />
-              <text x={n.x} y={n.y + 1} textAnchor="middle" dominantBaseline="middle" fontSize="7" fill="#16a34a" fontFamily="var(--font-mono)" fontWeight="600">{id}</text>
-            </g>
-          );
-        })}
       </g>
       </svg>
 
@@ -487,13 +445,12 @@ export default function PortMap() {
       )}
 
       {/* Legend */}
-      <div className="absolute bottom-4 left-4 flex flex-wrap gap-3 text-[10px] font-mono text-neutral-500 bg-white/90 px-3 py-1.5 rounded-lg border border-neutral-200 shadow-sm">
-        <span><span className="inline-block w-2 h-2 rounded-full bg-[#525252] mr-1" />Crane</span>
-        <span><span className="inline-block w-2 h-2 rounded-full bg-[#16a34a] mr-1" />Charge</span>
-        <span><span className="inline-block w-3 h-0.5 bg-[#171717] mr-1" style={{ verticalAlign: "middle" }} />Path</span>
-        {localDijkstra && <span><span className="inline-block w-3 h-0 bg-[#6b7280] mr-1 border-t-2 border-dashed" style={{ borderTopWidth: 2 }} />Dijkstra</span>}
-        <span><span className="inline-block w-2 h-2 rounded-full bg-[#3b82f6] mr-1 opacity-50" />Open</span>
-        <span><span className="inline-block w-2 h-2 rounded-full bg-[#d1d5db] mr-1" />Closed</span>
+      <div className="absolute bottom-4 left-4 flex flex-wrap gap-3 text-[10px] font-mono text-neutral-400 bg-white/90 px-3 py-1.5 rounded-lg border border-neutral-200 shadow-sm">
+        <span><span className="inline-block w-2 h-2 rounded-full bg-[#525252] mr-1 align-middle" />Crane</span>
+        <span><span className="inline-block w-2 h-2 rounded-full bg-[#16a34a] mr-1 align-middle" />Charge</span>
+        <span><span className="inline-block w-2 h-2 rounded-full bg-[#d4d4d4] mr-1 align-middle" />Waypoint</span>
+        <span><span className="inline-block w-3 h-0.5 bg-[#171717] mr-1 align-middle" />A* Path</span>
+        <span><span className="inline-block w-3 mr-1 align-middle" style={{ borderTop: "1.5px dashed #a3a3a3", height: 0 }} />AGV Route</span>
       </div>
 
       {/* A* Popup — always rendered, folds open/closed */}
@@ -549,7 +506,7 @@ export default function PortMap() {
             <div className="mb-3 p-2 bg-neutral-50 rounded border border-neutral-200">
               <div className="text-[9px] font-mono text-neutral-400 mb-1">DIJKSTRA COMPARISON</div>
               <div className="grid grid-cols-2 gap-1 text-[10px] font-mono">
-                <div>Cost: <span className="font-semibold">{localComparison.cost.toFixed(1)}</span></div>
+                <div>Cost: <span className="font-semibold">{Number.isFinite(localComparison.cost) ? localComparison.cost.toFixed(1) : "∞"}</span></div>
                 <div>Nodes: <span className="font-semibold">{localComparison.nodes_expanded}</span></div>
               </div>
               {localNodesExpanded > 0 && localComparison.nodes_expanded > 0 && (
@@ -577,7 +534,7 @@ export default function PortMap() {
             )}
             <label className="flex items-center gap-2 text-[11px] text-neutral-600 cursor-pointer" onClick={(e) => e.stopPropagation()}>
               <input type="checkbox" checked={localDijkstra}
-                onChange={(e) => { setLocalDijkstra(e.target.checked); if (e.target.checked) runSearch(); }}
+                onChange={(e) => { setLocalDijkstra(e.target.checked); if (e.target.checked) runSearch(undefined, undefined, true); }}
                 className="w-3 h-3 rounded border-neutral-300" />
               Compare with Dijkstra
             </label>

@@ -248,14 +248,14 @@ class PortGraph:
         for qc_id, m_id in crane_road_map.items():
             self._add_edge(qc_id, m_id, base_cost=1.2)
 
-        # --- Container Blocks (A–F) ---
+        # --- Container Blocks (A–F) — each has a single entry node ---
         blocks = {
-            "Block A": {"x_start": 100, "y_start": 180, "rows": 3, "cols": 3},
-            "Block B": {"x_start": 350, "y_start": 180, "rows": 3, "cols": 3},
-            "Block C": {"x_start": 600, "y_start": 180, "rows": 3, "cols": 3},
-            "Block D": {"x_start": 100, "y_start": 320, "rows": 3, "cols": 3},
-            "Block E": {"x_start": 350, "y_start": 320, "rows": 3, "cols": 3},
-            "Block F": {"x_start": 600, "y_start": 320, "rows": 3, "cols": 3},
+            "Block A": {"x_start": 100, "y_start": 180},
+            "Block B": {"x_start": 350, "y_start": 180},
+            "Block C": {"x_start": 600, "y_start": 180},
+            "Block D": {"x_start": 100, "y_start": 320},
+            "Block E": {"x_start": 350, "y_start": 320},
+            "Block F": {"x_start": 600, "y_start": 320},
         }
 
         block_entry_nodes: dict[str, str] = {}
@@ -263,7 +263,7 @@ class PortGraph:
         for block_name, cfg in blocks.items():
             prefix = block_name.split()[1].lower()
             entry_id = f"{prefix}-entry"
-            entry_x = cfg["x_start"] + (cfg["cols"] * 30) / 2
+            entry_x = cfg["x_start"] + 45
             entry_y = cfg["y_start"] - 20
             self._add_node(Node(entry_id, entry_x, entry_y, zone=block_name.lower(), node_type="block"))
             block_entry_nodes[block_name] = entry_id
@@ -272,25 +272,6 @@ class PortGraph:
             nearest_m = min(road_xs, key=lambda rx: abs(rx - entry_x))
             m_idx = road_xs.index(nearest_m)
             self._add_edge(entry_id, f"M-{m_idx}", base_cost=1.0)
-
-            # Internal grid nodes
-            for r in range(cfg["rows"]):
-                for c in range(cfg["cols"]):
-                    nid = f"{prefix}-{r}{c}"
-                    nx = cfg["x_start"] + c * 30
-                    ny = cfg["y_start"] + r * 30
-                    self._add_node(Node(nid, nx, ny, zone=block_name.lower(), node_type="block"))
-                    # Connect to entry
-                    self._add_edge(nid, entry_id, base_cost=0.5)
-
-            # Connect adjacent grid nodes
-            for r in range(cfg["rows"]):
-                for c in range(cfg["cols"]):
-                    nid = f"{prefix}-{r}{c}"
-                    if c + 1 < cfg["cols"]:
-                        self._add_edge(nid, f"{prefix}-{r}{c+1}", base_cost=0.5)
-                    if r + 1 < cfg["rows"]:
-                        self._add_edge(nid, f"{prefix}-{r+1}{c}", base_cost=0.5)
 
         # --- Second horizontal road (y = 460) ---
         road2_y = 460

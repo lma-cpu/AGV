@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import { useStore } from "../../stores/useStore";
 import { Send, X, Bot } from "lucide-react";
 
@@ -6,6 +6,8 @@ export default function AIChat() {
   const { aiChatOpen, setAiChatOpen, aiChatMessages, setAiChatMessages } = useStore();
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
+  const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
+  const dragRef = useRef<{ dragging: boolean; startX: number; startY: number; origX: number; origY: number }>({ dragging: false, startX: 0, startY: 0, origX: 0, origY: 0 });
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -13,6 +15,31 @@ export default function AIChat() {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
   }, [aiChatMessages]);
+
+  const onMouseDown = useCallback((e: React.MouseEvent) => {
+    const d = dragRef.current;
+    d.dragging = true;
+    d.startX = e.clientX;
+    d.startY = e.clientY;
+    d.origX = pos?.x ?? (window.innerWidth - 380 - 320);
+    d.origY = pos?.y ?? (window.innerHeight - 400 - 160);
+    setPos({ x: d.origX, y: d.origY });
+  }, [pos]);
+
+  useEffect(() => {
+    const onMove = (e: MouseEvent) => {
+      const d = dragRef.current;
+      if (!d.dragging) return;
+      setPos({ x: d.origX + e.clientX - d.startX, y: d.origY + e.clientY - d.startY });
+    };
+    const onUp = () => { dragRef.current.dragging = false; };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+  }, []);
 
   const sendMessage = async () => {
     if (!input.trim() || loading) return;
@@ -39,9 +66,15 @@ export default function AIChat() {
   if (!aiChatOpen) return null;
 
   return (
-    <div className="fixed bottom-[160px] right-[320px] w-[380px] h-[400px] bg-white border border-neutral-200 rounded-lg shadow-xl flex flex-col z-50">
+    <div
+      className="fixed w-[380px] h-[400px] bg-white border border-neutral-200 rounded-lg shadow-xl flex flex-col z-50"
+      style={pos ? { left: pos.x, top: pos.y } : { bottom: "160px", right: "320px" }}
+    >
       {/* Header */}
-      <div className="flex items-center justify-between px-4 py-2.5 border-b border-neutral-100">
+      <div
+        className="flex items-center justify-between px-4 py-2.5 border-b border-neutral-100 cursor-grab select-none"
+        onMouseDown={onMouseDown}
+      >
         <div className="flex items-center gap-2">
           <Bot className="w-4 h-4 text-neutral-600" />
           <span className="text-xs font-medium text-neutral-800">AI Overseer</span>
