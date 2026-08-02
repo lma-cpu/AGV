@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { AGV, GraphData, LogEvent, ViewType, TasksData } from "../types";
+import type { AGV, GraphData, LogEvent, ViewType, AccentTheme, TasksData } from "../types";
 
 interface AppState {
   graph: GraphData;
@@ -30,6 +30,7 @@ interface AppState {
   endNode: string;
   aiAnalysis: string;
   searchQuery: string;
+  accent: AccentTheme;
   aiChatMessages: { role: string; content: string }[];
   aiAnalysisMessages: { role: string; content: string }[];
 
@@ -58,6 +59,7 @@ interface AppState {
   setEndNode: (n: string) => void;
   setAiAnalysis: (s: string) => void;
   setSearchQuery: (q: string) => void;
+  setAccent: (a: AccentTheme) => void;
   setAiChatMessages: (msgs: { role: string; content: string }[]) => void;
   setAiAnalysisMessages: (msgs: { role: string; content: string }[]) => void;
 }
@@ -82,11 +84,12 @@ export const useStore = create<AppState>((set) => ({
   aiChatOpen: false,
   astroPopupOpen: false,
   notifications: [],
-  view: "map",
+  view: "dashboard",
   startNode: "M-0",
   endNode: "S-9",
   aiAnalysis: "",
   searchQuery: "",
+  accent: "orange",
   aiChatMessages: [],
   aiAnalysisMessages: [],
 
@@ -115,6 +118,7 @@ export const useStore = create<AppState>((set) => ({
   setEndNode: (n) => set({ endNode: n }),
   setAiAnalysis: (s) => set({ aiAnalysis: s }),
   setSearchQuery: (q) => set({ searchQuery: q }),
+  setAccent: (a) => set({ accent: a }),
   setAiChatMessages: (msgs) => set({ aiChatMessages: msgs }),
   setAiAnalysisMessages: (msgs) => set({ aiAnalysisMessages: msgs }),
 }));

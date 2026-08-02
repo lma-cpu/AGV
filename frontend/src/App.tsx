@@ -1,41 +1,36 @@
+import { useEffect } from "react";
 import { useWebSocket } from "./hooks/useWebSocket";
 import { useStore } from "./stores/useStore";
-import LeftSidebar from "./components/Sidebar/LeftSidebar";
-import TopBar from "./components/Sidebar/TopBar";
-import RightSidebar from "./components/Sidebar/RightSidebar";
-import PortMap from "./components/Map/PortMap";
-import EventLog from "./components/EventLog/EventLog";
-import AIChat from "./components/AI/AIChat";
+import TopNav from "./components/layout/TopNav";
+import DashboardView from "./components/dashboard/DashboardView";
+import YardView from "./components/Yard/YardView";
+import AnalyticsView from "./components/Analytics/AnalyticsView";
+import ReportsView from "./components/Reports/ReportsView";
 import AIAnalysisView from "./components/AI/AIAnalysisView";
 import FleetView from "./components/Fleet/FleetView";
-import TasksView from "./components/Tasks/TasksView";
 import SettingsView from "./components/Settings/SettingsView";
+import AIChat from "./components/AI/AIChat";
 
 function App() {
   useWebSocket();
-  const { view } = useStore();
+  const { view, accent } = useStore();
+
+  useEffect(() => {
+    document.documentElement.classList.toggle("theme-blue", accent === "blue");
+  }, [accent]);
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-neutral-50">
-      <LeftSidebar />
-      <div className="flex-1 flex flex-col min-w-0">
-        <TopBar />
-        <div className="flex-1 flex min-h-0">
-          <div className="flex-1 flex flex-col min-w-0 min-h-0">
-            {view === "map" && (
-              <div className="flex-1 relative min-h-0">
-                <PortMap />
-              </div>
-            )}
-            {view === "fleet" && <FleetView />}
-            {view === "tasks" && <TasksView />}
-            {view === "ai" && <AIAnalysisView />}
-            {view === "settings" && <SettingsView />}
-            <EventLog />
-          </div>
-          <RightSidebar />
-        </div>
-      </div>
+    <div className="min-h-screen w-full bg-canvas text-ink antialiased">
+      <TopNav />
+      <main className="pt-4 pb-10">
+        {view === "dashboard" && <DashboardView />}
+        {view === "fleet" && <FleetView />}
+        {view === "yard" && <YardView />}
+        {view === "analytics" && <AnalyticsView />}
+        {view === "reports" && <ReportsView />}
+        {view === "ai" && <AIAnalysisView />}
+        {view === "settings" && <SettingsView />}
+      </main>
       <AIChat />
     </div>
   );

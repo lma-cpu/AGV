@@ -141,7 +141,7 @@ def handle_low_battery_reassignment(task_id: str, low_battery_agv_id: str) -> No
 # ---------------------------------------------------------------------------
 def seed_initial_tasks() -> None:
     pickups = ["QC-1", "QC-2", "QC-3", "Gate"]
-    dropoffs = ["a-entry", "e-entry", "f-entry", "Warehouse"]
+    dropoffs = ["a-entry", "e-entry", "f-entry", "Yard"]
     for p, d in zip(pickups, dropoffs):
         task_mgr.create_task(p, d)
 

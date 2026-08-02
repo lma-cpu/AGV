@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
-import { Settings, Save } from "lucide-react";
+import { Save, SlidersHorizontal, Cpu } from "lucide-react";
+import { Card, CardTitle, PageHeader, StatusBadge } from "../ui/ui";
 
 export default function SettingsView() {
   const [ollamaUrl, setOllamaUrl] = useState("http://localhost:1234/v1");
@@ -33,46 +34,55 @@ export default function SettingsView() {
   };
 
   return (
-    <div className="p-6 max-w-xl">
-      <h2 className="text-lg font-semibold text-neutral-900 mb-4 flex items-center gap-2">
-        <Settings className="w-5 h-5" /> Settings
-      </h2>
+    <div className="w-[min(900px,100%-2rem)] mx-auto pb-8">
+      <PageHeader
+        eyebrow="Configuration"
+        title="Settings"
+        subtitle="System-wide preferences for AI provider and operational thresholds"
+        right={<StatusBadge label={saved ? "saved" : "unsaved"} tone={saved ? "green" : "neutral"} />}
+      />
 
       <div className="space-y-4">
-        <div className="bg-white border border-neutral-200 rounded-lg p-4">
-          <div className="text-[10px] font-mono text-neutral-400 mb-3">AI / LOCAL MODEL</div>
+        <Card>
+          <div className="flex items-center gap-2 mb-4">
+            <span className="p-2 rounded-xl bg-accent-soft text-accent-strong"><Cpu className="w-4 h-4" /></span>
+            <CardTitle>AI / Local Model</CardTitle>
+          </div>
           <div className="space-y-3">
             <div>
-              <label className="text-[11px] font-mono text-neutral-500 block mb-1">AI endpoint URL</label>
+              <label className="text-[11px] font-mono text-ink-soft block mb-1">AI endpoint URL</label>
               <input type="text" value={ollamaUrl} onChange={(e) => setOllamaUrl(e.target.value)}
-                className="w-full text-xs font-mono bg-neutral-50 border border-neutral-200 rounded px-3 py-1.5 focus:outline-none focus:ring-1 focus:ring-neutral-300" />
+                className="w-full text-xs font-mono bg-slate-50 border border-line rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-accent/30" />
             </div>
             <div>
-              <label className="text-[11px] font-mono text-neutral-500 block mb-1">Model</label>
+              <label className="text-[11px] font-mono text-ink-soft block mb-1">Model</label>
               <input type="text" value={ollamaModel} onChange={(e) => setOllamaModel(e.target.value)}
-                className="w-full text-xs font-mono bg-neutral-50 border border-neutral-200 rounded px-3 py-1.5 focus:outline-none focus:ring-1 focus:ring-neutral-300" />
+                className="w-full text-xs font-mono bg-slate-50 border border-line rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-accent/30" />
             </div>
-            <div className="text-[10px] font-mono text-neutral-400">AI features use your local provider endpoint. For LM Studio, use the OpenAI-compatible /v1 URL and a loaded local model.</div>
+            <div className="text-[10px] font-mono text-ink-faint">AI features use your local provider endpoint. For LM Studio, use the OpenAI-compatible /v1 URL and a loaded local model.</div>
           </div>
-        </div>
+        </Card>
 
-        <div className="bg-white border border-neutral-200 rounded-lg p-4">
-          <div className="text-[10px] font-mono text-neutral-400 mb-3">THRESHOLDS</div>
+        <Card>
+          <div className="flex items-center gap-2 mb-4">
+            <span className="p-2 rounded-xl bg-blue-50 text-blue-600"><SlidersHorizontal className="w-4 h-4" /></span>
+            <CardTitle>Thresholds</CardTitle>
+          </div>
           <div className="space-y-3">
             <div>
-              <label className="text-[11px] font-mono text-neutral-500 block mb-1">Low battery threshold: {batteryThreshold}%</label>
+              <label className="text-[11px] font-mono text-ink-soft block mb-1">Low battery threshold: <span className="text-accent-strong font-semibold">{batteryThreshold}%</span></label>
               <input type="range" min={10} max={50} value={batteryThreshold} onChange={(e) => setBatteryThreshold(Number(e.target.value))}
-                className="w-full h-1 accent-black" />
+                className="w-full h-1 accent-[var(--color-accent)]" />
             </div>
             <div>
-              <label className="text-[11px] font-mono text-neutral-500 block mb-1">Stuck detection: {stuckThreshold}s</label>
+              <label className="text-[11px] font-mono text-ink-soft block mb-1">Stuck detection: <span className="text-accent-strong font-semibold">{stuckThreshold}s</span></label>
               <input type="range" min={3} max={30} value={stuckThreshold} onChange={(e) => setStuckThreshold(Number(e.target.value))}
-                className="w-full h-1 accent-black" />
+                className="w-full h-1 accent-[var(--color-accent)]" />
             </div>
           </div>
-        </div>
+        </Card>
 
-        <button onClick={save} className="flex items-center gap-2 bg-black text-white text-xs font-mono px-4 py-2 rounded hover:bg-neutral-800 transition-colors">
+        <button onClick={save} className="flex items-center gap-2 bg-navy text-white text-xs font-mono px-4 py-2.5 rounded-xl hover:opacity-90 transition-opacity">
           <Save className="w-3.5 h-3.5" /> {saved ? "Saved" : "Save Settings"}
         </button>
       </div>

@@ -1,0 +1,175 @@
+import { motion } from "framer-motion";
+import { useId } from "react";
+
+/* ------------------------------------------------------------------ */
+/* Donut / ring                                                        */
+/* ------------------------------------------------------------------ */
+export function Donut({
+  value,
+  size = 120,
+  stroke = 12,
+  color = "var(--color-accent)",
+  track = "#eaf0f8",
+  label,
+  sub,
+}: {
+  value: number;
+  size?: number;
+  stroke?: number;
+  color?: string;
+  track?: string;
+  label?: string;
+  sub?: string;
+}) {
+  const r = (size - stroke) / 2;
+  const c = 2 * Math.PI * r;
+  const pct = Math.max(0, Math.min(100, value));
+  return (
+    <div className="relative inline-flex items-center justify-center" style={{ width: size, height: size }}>
+      <svg width={size} height={size} className="-rotate-90">
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={track} strokeWidth={stroke} />
+        <motion.circle
+          cx={size / 2}
+          cy={size / 2}
+          r={r}
+          fill="none"
+          stroke={color}
+          strokeWidth={stroke}
+          strokeLinecap="round"
+          strokeDasharray={c}
+          initial={{ strokeDashoffset: c }}
+          animate={{ strokeDashoffset: c - (c * pct) / 100 }}
+          transition={{ duration: 1.2, ease: "easeOut" }}
+        />
+      </svg>
+      <div className="absolute inset-0 flex flex-col items-center justify-center">
+        <span className="text-xl font-bold text-ink">{label ?? `${Math.round(pct)}%`}</span>
+        {sub && <span className="text-[9px] font-mono uppercase tracking-wide text-ink-faint">{sub}</span>}
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Radial gauge (confidence)                                           */
+/* ------------------------------------------------------------------ */
+export function Gauge({
+  value,
+  size = 96,
+  stroke = 9,
+  color = "var(--color-accent)",
+  label,
+}: {
+  value: number;
+  size?: number;
+  stroke?: number;
+  color?: string;
+  label?: string;
+}) {
+  const r = (size - stroke) / 2;
+  const pct = Math.max(0, Math.min(100, value));
+  return (
+    <div className="relative inline-flex items-end justify-center" style={{ width: size, height: size / 2 + stroke }}>
+      <svg width={size} height={size / 2 + stroke} className="-rotate-0">
+        <path
+          d={`M ${stroke / 2} ${size / 2} A ${r} ${r} 0 0 1 ${size - stroke / 2} ${size / 2}`}
+          fill="none"
+          stroke="#eaf0f8"
+          strokeWidth={stroke}
+          strokeLinecap="round"
+        />
+        <motion.path
+          d={`M ${stroke / 2} ${size / 2} A ${r} ${r} 0 0 1 ${size - stroke / 2} ${size / 2}`}
+          fill="none"
+          stroke={color}
+          strokeWidth={stroke}
+          strokeLinecap="round"
+          pathLength={1}
+          initial={{ pathLength: 0 }}
+          animate={{ pathLength: pct / 100 }}
+          transition={{ duration: 1.2, ease: "easeOut" }}
+        />
+      </svg>
+      <div className="absolute bottom-0 w-full text-center">
+        <span className="text-lg font-bold text-ink">{Math.round(pct)}%</span>
+        {label && <div className="text-[9px] font-mono uppercase tracking-wide text-ink-faint">{label}</div>}
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Area / line chart                                                   */
+/* ------------------------------------------------------------------ */
+export function AreaChart({
+  data,
+  height = 90,
+  stroke = "var(--color-accent)",
+  fill = "var(--color-accent)",
+}: {
+  data: number[];
+  height?: number;
+  stroke?: string;
+  fill?: string;
+}) {
+  const id = useId().replace(/:/g, "");
+  const w = 100;
+  const pad = 3;
+  const max = Math.max(...data, 1);
+  const min = Math.min(...data, 0);
+  const range = max - min || 1;
+  const pts = data.map((v, i) => {
+    const x = pad + (i / Math.max(data.length - 1, 1)) * (w - pad * 2);
+    const y = height - pad - ((v - min) / range) * (height - pad * 2);
+    return [x, y] as const;
+  });
+  const line = pts.map(([x, y], i) => `${i === 0 ? "M" : "L"}${x.toFixed(2)} ${y.toFixed(2)}`).join(" ");
+  const area = `${line} L${w - pad} ${height} L${pad} ${height} Z`;
+
+  return (
+    <svg viewBox={`0 0 ${w} ${height}`} preserveAspectRatio="none" className="w-full" style={{ height }}>
+      <defs>
+        <linearGradient id={`ag-${id}`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={fill} stopOpacity="0.28" />
+          <stop offset="100%" stopColor={fill} stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      <motion.path d={area} fill={`url(#ag-${id})`} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 1 }} />
+      <motion.path
+        d={line}
+        fill="none"
+        stroke={stroke}
+        strokeWidth={1.8}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        initial={{ pathLength: 0 }}
+        animate={{ pathLength: 1 }}
+        transition={{ duration: 1.1, ease: "easeOut" }}
+      />
+    </svg>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Bars                                                                */
+/* ------------------------------------------------------------------ */
+export function Bars({ data, height = 96 }: { data: { label: string; value: number }[]; height?: number }) {
+  const max = Math.max(...data.map((d) => d.value), 1);
+  return (
+    <div className="flex gap-2" style={{ height }}>
+      {data.map((d) => (
+        <div key={d.label} className="flex-1 flex flex-col items-center min-w-0">
+          <div className="flex-1 w-full relative">
+            <motion.div
+              className="absolute bottom-0 left-0 right-0 rounded-t-md bg-accent"
+              initial={{ height: 0 }}
+              animate={{ height: `${Math.max((d.value / max) * 100, 4)}%` }}
+              transition={{ type: "spring", stiffness: 80, damping: 16 }}
+            />
+          </div>
+          <span className="mt-1 text-[9px] font-mono text-ink-faint truncate w-full text-center">{d.label}</span>
+        </div>
+      ))}
+    </div>
+  );
+}

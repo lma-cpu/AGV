@@ -86,4 +86,5 @@ export interface SearchStep {
   f_cost: number;
 }
 
-export type ViewType = "map" | "fleet" | "tasks" | "ai" | "settings";
+export type ViewType = "dashboard" | "fleet" | "yard" | "analytics" | "reports" | "ai" | "settings";
+export type AccentTheme = "orange" | "blue";

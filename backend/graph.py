@@ -15,7 +15,7 @@ class Node:
     x: float
     y: float
     zone: str = ""
-    node_type: str = "waypoint"  # waypoint | crane | block | gate | warehouse | charging
+    node_type: str = "waypoint"  # waypoint | crane | block | gate | yard | charging
 
 
 @dataclass(frozen=True)
@@ -294,9 +294,9 @@ class PortGraph:
         self._add_node(Node("Gate", 50, 520, zone="gate", node_type="gate"))
         self._add_edge("Gate", "S-0", base_cost=1.5)
 
-        # --- Warehouse (bottom-center) ---
-        self._add_node(Node("Warehouse", 450, 520, zone="warehouse", node_type="warehouse"))
-        self._add_edge("Warehouse", "S-4", base_cost=1.0)
+        # --- Yard (bottom-center) ---
+        self._add_node(Node("Yard", 450, 520, zone="yard", node_type="yard"))
+        self._add_edge("Yard", "S-4", base_cost=1.0)
 
         # --- Charging Bays (bottom-right) ---
         self._add_node(Node("Charge-1", 800, 520, zone="charging", node_type="charging"))

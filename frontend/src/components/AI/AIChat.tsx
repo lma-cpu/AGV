@@ -67,61 +67,65 @@ export default function AIChat() {
 
   return (
     <div
-      className="fixed w-[380px] h-[400px] bg-white border border-neutral-200 rounded-lg shadow-xl flex flex-col z-50"
+      className="fixed w-[380px] h-[420px] bg-white/95 backdrop-blur-xl border border-line rounded-2xl shadow-[0_24px_60px_-20px_rgba(23,61,116,0.35)] flex flex-col z-50"
       style={pos ? { left: pos.x, top: pos.y } : { bottom: "160px", right: "320px" }}
     >
       {/* Header */}
       <div
-        className="flex items-center justify-between px-4 py-2.5 border-b border-neutral-100 cursor-grab select-none"
+        className="flex items-center justify-between px-4 py-3 border-b border-line cursor-grab select-none rounded-t-2xl"
         onMouseDown={onMouseDown}
       >
-        <div className="flex items-center gap-2">
-          <Bot className="w-4 h-4 text-neutral-600" />
-          <span className="text-xs font-medium text-neutral-800">AI Overseer</span>
-          <span className="text-[9px] font-mono text-neutral-400">Local AI</span>
+        <div className="flex items-center gap-2.5">
+          <span className="w-7 h-7 rounded-xl bg-accent text-white flex items-center justify-center">
+            <Bot className="w-4 h-4" />
+          </span>
+          <div>
+            <span className="block text-xs font-semibold text-ink">AI Overseer</span>
+            <span className="text-[9px] font-mono text-ink-faint">Local AI · ollama/lmstudio</span>
+          </div>
         </div>
-        <button onClick={() => setAiChatOpen(false)} className="text-neutral-400 hover:text-neutral-600">
-          <X className="w-3.5 h-3.5" />
+        <button onClick={() => setAiChatOpen(false)} className="text-ink-faint hover:text-ink">
+          <X className="w-4 h-4" />
         </button>
       </div>
 
       {/* Messages */}
-      <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
+      <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-3 space-y-3 soft-scroll">
         {aiChatMessages.length === 0 && (
-          <div className="text-center text-xs text-neutral-400 font-mono py-8">
+          <div className="text-center text-xs text-ink-faint font-mono py-8">
             Ask about fleet status, routing, or anomalies...
           </div>
         )}
         {aiChatMessages.map((msg, i) => (
           <div key={i} className={`text-xs leading-relaxed ${msg.role === "user" ? "text-right" : ""}`}>
-            <div className={`inline-block px-3 py-2 rounded-lg max-w-[90%] text-left ${
+            <div className={`inline-block px-3 py-2 rounded-2xl max-w-[90%] text-left ${
               msg.role === "user"
-                ? "bg-black text-white"
-                : "bg-neutral-100 text-neutral-700"
+                ? "bg-navy text-white rounded-br-md"
+                : "bg-slate-100 text-ink-soft rounded-bl-md"
             }`}>
               {msg.content}
             </div>
           </div>
         ))}
         {loading && (
-          <div className="text-xs text-neutral-400 font-mono">Thinking...</div>
+          <div className="text-xs text-ink-faint font-mono">Thinking...</div>
         )}
       </div>
 
       {/* Input */}
-      <div className="px-3 py-2 border-t border-neutral-100 flex gap-2">
+      <div className="px-3 py-2.5 border-t border-line flex gap-2">
         <input
           type="text"
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && sendMessage()}
           placeholder="Ask the AI assistant..."
-          className="flex-1 px-3 py-1.5 text-xs bg-neutral-50 border border-neutral-200 rounded-md focus:outline-none focus:ring-1 focus:ring-neutral-300 font-mono"
+          className="flex-1 px-3 py-2 text-xs bg-slate-50 border border-line rounded-xl focus:outline-none focus:ring-2 focus:ring-accent/30"
         />
         <button
           onClick={sendMessage}
           disabled={loading || !input.trim()}
-          className="p-1.5 bg-black text-white rounded-md disabled:opacity-30 hover:bg-neutral-800 transition-colors"
+          className="p-2 bg-navy text-white rounded-xl disabled:opacity-30 hover:opacity-90 transition-opacity"
         >
           <Send className="w-3.5 h-3.5" />
         </button>

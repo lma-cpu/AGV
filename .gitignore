@@ -6,3 +6,6 @@ __pycache__/
 backend/.venv/
 *.egg-info/
 .DS_Store
+
+# Local ChromaDB vector store (regenerable RAG data)
+rag_data/

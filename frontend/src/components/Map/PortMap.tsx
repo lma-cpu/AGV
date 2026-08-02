@@ -17,31 +17,31 @@ const nodes = [
   "M-0", "M-1", "M-2", "M-3", "M-4", "M-5", "M-6", "M-7", "M-8", "M-9",
   "a-entry", "b-entry", "c-entry", "d-entry", "e-entry", "f-entry",
   "S-0", "S-1", "S-2", "S-3", "S-4", "S-5", "S-6", "S-7", "S-8", "S-9",
-  "Gate", "Warehouse", "Charge-1", "Charge-2", "Charge-3",
+  "Gate", "Yard", "Charge-1", "Charge-2", "Charge-3",
 ];
 
 function nodeColor(type: string): string {
   switch (type) {
-    case "crane": return "#525252";
-    case "charging": return "#16a34a";
-    case "gate": return "#ca8a04";
-    case "warehouse": return "#6366f1";
-    case "block": return "#a3a3a3";
-    default: return "#d4d4d4";
+    case "crane": return "#475569";
+    case "charging": return "#10b981";
+    case "gate": return "#f59e0b";
+    case "yard": return "#6366f1";
+    case "block": return "#94a3b8";
+    default: return "#b8c8dd";
   }
 }
 
 function agvColor(status: string): string {
   switch (status) {
-    case "en_route": return "#171717";
-    case "charging": return "#a3a3a3";
-    case "maintenance": return "#dc2626";
-    default: return "#525252";
+    case "en_route": return "var(--color-accent)";
+    case "charging": return "#34d399";
+    case "maintenance": return "#f43f5e";
+    default: return "#64748b";
   }
 }
 
 function congestionColor(c: number): string {
-  if (c === 0) return "#d4d4d4";
+  if (c === 0) return "#d4e0f0";
   if (c === 1) return "#f59e0b";
   if (c === 2) return "#ea580c";
   return "#dc2626";
@@ -211,25 +211,29 @@ export default function PortMap() {
   };
 
   return (
-    <div className="relative w-full h-full bg-[#fafafa] overflow-hidden">
+    <div className="relative w-full h-full bg-[#f4f8fd] overflow-hidden">
       {/* A* toggle button */}
       <button
         onClick={(e) => { e.stopPropagation(); setAstroPopupOpen(!astroPopupOpen); }}
-        className="absolute top-3 left-3 z-30 flex items-center gap-1.5 bg-white border border-neutral-200 rounded-lg px-3 py-1.5 text-xs font-mono text-neutral-600 hover:text-neutral-900 hover:border-neutral-400 shadow-sm transition-colors"
+        className={`absolute top-3 left-3 z-30 flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-mono shadow-sm transition-all ${
+          astroPopupOpen
+            ? "bg-navy text-white"
+            : "bg-white/90 backdrop-blur border border-line text-ink-soft hover:text-ink hover:border-[var(--color-accent)]"
+        }`}
       >
         <Search className="w-3.5 h-3.5" />
         {astroPopupOpen ? "Close A*" : "A* Pathfinding"}
       </button>
 
       {/* Zoom controls */}
-      <div className="absolute bottom-4 right-4 z-30 flex flex-wrap items-center gap-1.5 rounded-lg border border-neutral-200 bg-white/95 px-2 py-1.5 shadow-sm">
+      <div className="absolute bottom-4 right-4 z-30 flex flex-wrap items-center gap-1.5 rounded-xl border border-line bg-white/90 backdrop-blur px-2 py-1.5 shadow-sm">
         <button onClick={(e) => { e.stopPropagation(); setZoom(z => Math.min(3, z + 0.25)); }}
-          className="rounded border border-neutral-200 px-2 py-0.5 text-[10px] font-mono text-neutral-500 hover:text-neutral-700">+</button>
-        <span className="min-w-[44px] text-center rounded border border-neutral-200 px-2 py-0.5 text-[10px] font-mono text-neutral-500">{Math.round(zoom * 100)}%</span>
+          className="rounded-lg border border-line px-2 py-0.5 text-[10px] font-mono text-ink-soft hover:text-accent-strong hover:border-[var(--color-accent)]">+</button>
+        <span className="min-w-[44px] text-center rounded-lg border border-line px-2 py-0.5 text-[10px] font-mono text-ink-soft">{Math.round(zoom * 100)}%</span>
         <button onClick={(e) => { e.stopPropagation(); setZoom(z => Math.max(0.25, z - 0.25)); }}
-          className="rounded border border-neutral-200 px-2 py-0.5 text-[10px] font-mono text-neutral-500 hover:text-neutral-700">−</button>
+          className="rounded-lg border border-line px-2 py-0.5 text-[10px] font-mono text-ink-soft hover:text-accent-strong hover:border-[var(--color-accent)]">−</button>
         <button onClick={(e) => { e.stopPropagation(); setZoom(1); setPan({ x: 0, y: 0 }); }}
-          className="rounded border border-neutral-200 px-2 py-0.5 text-[10px] font-mono text-neutral-500 hover:text-neutral-700">Fit</button>
+          className="rounded-lg border border-line px-2 py-0.5 text-[10px] font-mono text-ink-soft hover:text-accent-strong hover:border-[var(--color-accent)]">Fit</button>
       </div>
 
       <svg
@@ -285,14 +289,14 @@ export default function PortMap() {
       >
         <g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
         {/* Area labels */}
-        <text x={530} y={14} textAnchor="middle" fontSize="8" fill="#a3a3a3" fontFamily="var(--font-mono)" fontWeight="600">QUAY</text>
-        <text x={12} y={110} textAnchor="start" fontSize="8" fill="#a3a3a3" fontFamily="var(--font-mono)" fontWeight="600">YARD</text>
+        <text x={530} y={14} textAnchor="middle" fontSize="8" fill="#8aa2c0" fontFamily="var(--font-mono)" fontWeight="600">QUAY</text>
+        <text x={12} y={110} textAnchor="start" fontSize="8" fill="#8aa2c0" fontFamily="var(--font-mono)" fontWeight="600">YARD</text>
 
         {/* Block backgrounds */}
         {BLOCK_AREAS.map((b) => (
           <g key={b.label}>
-            <rect x={b.x} y={b.y} width={b.w} height={b.h} rx="4" fill="#f5f5f5" stroke="#e5e5e5" strokeWidth="1" />
-            <text x={b.x + b.w / 2} y={b.y + b.h / 2} textAnchor="middle" dominantBaseline="middle" fontSize="10" fill="#a3a3a3" fontFamily="var(--font-mono)" fontWeight="600">
+            <rect x={b.x} y={b.y} width={b.w} height={b.h} rx="6" fill="#eef4fb" stroke="#d8e4f2" strokeWidth="1" />
+            <text x={b.x + b.w / 2} y={b.y + b.h / 2} textAnchor="middle" dominantBaseline="middle" fontSize="10" fill="#93a8c6" fontFamily="var(--font-mono)" fontWeight="600">
               {b.label}
             </text>
           </g>
@@ -305,8 +309,9 @@ export default function PortMap() {
         <rect x={15} y={505} width={70} height={30} rx="4" fill="#fefce8" stroke="#fde68a" strokeWidth="1" />
         <text x={50} y={518} textAnchor="middle" fontSize="8" fill="#ca8a04" fontFamily="var(--font-mono)" fontWeight="600">GATE</text>
         <text x={50} y={528} textAnchor="middle" fontSize="6" fill="#fde68a" fontFamily="var(--font-mono)">Exit / Entry</text>
-        <rect x={420} y={505} width={40} height={30} rx="4" fill="#eef2ff" stroke="#c7d2fe" strokeWidth="1" />
-        <text x={440} y={522} textAnchor="middle" fontSize="8" fill="#6366f1" fontFamily="var(--font-mono)" fontWeight="600">WH</text>
+        <rect x={410} y={505} width={60} height={30} rx="4" fill="#eef2ff" stroke="#c7d2fe" strokeWidth="1" />
+        <text x={440} y={518} textAnchor="middle" fontSize="8" fill="#6366f1" fontFamily="var(--font-mono)" fontWeight="600">YARD</text>
+        <text x={440} y={528} textAnchor="middle" fontSize="6" fill="#6366f1" fontFamily="var(--font-mono)">Container Yard</text>
 
         {/* Edges */}
         {graph.edges.map((e) => {
@@ -343,7 +348,7 @@ export default function PortMap() {
             if (!prev || !curr) return null;
             return (
               <line key={`agv-route-${agv.id}-${i}`} x1={prev.x} y1={prev.y} x2={curr.x} y2={curr.y}
-                stroke={selectedAgvId === agv.id ? "#2563eb" : "#a3a3a3"}
+                stroke={selectedAgvId === agv.id ? "#2563eb" : "#8aa2c0"}
                 strokeWidth={selectedAgvId === agv.id ? 1.5 : 0.8}
                 strokeDasharray="3 3" strokeLinecap="round" opacity={selectedAgvId === agv.id ? 0.8 : 0.3} />
             );
@@ -364,7 +369,7 @@ export default function PortMap() {
           if (step.phase === "closed") {
             const pos = nodeMap.get(step.node);
             if (!pos) return null;
-            return <circle key={`closed-${i}`} cx={pos.x} cy={pos.y} r={4} fill="#d1d5db" opacity={0.6} />;
+            return <circle key={`closed-${i}`} cx={pos.x} cy={pos.y} r={4} fill="#b8c8dd" opacity={0.6} />;
           }
           return null;
         })}
@@ -386,14 +391,14 @@ export default function PortMap() {
           if (!prev || !curr) return null;
           return (
             <line key={`apath-${i}`} x1={prev.x} y1={prev.y} x2={curr.x} y2={curr.y}
-              stroke="#171717" strokeWidth={3} strokeLinecap="round" opacity={0.9} />
+              stroke="var(--color-accent)" strokeWidth={3} strokeLinecap="round" opacity={0.9} />
           );
         })}
 
         {/* Nodes */}
         {graph.nodes.map((n) => {
           const isWaypoint = n.type === "waypoint";
-          const showLabel = !isWaypoint && n.type !== "charging" && n.type !== "gate" && n.type !== "warehouse";
+          const showLabel = !isWaypoint && n.type !== "charging" && n.type !== "gate" && n.type !== "yard";
           const showWaypointLabel = isWaypoint && zoom >= WAYPOINT_LABEL_MIN_ZOOM;
           return (
             <g key={n.id}>
@@ -407,7 +412,7 @@ export default function PortMap() {
                 onMouseLeave={() => setHoverInfo(null)}
               />
               {(showLabel || showWaypointLabel) && (
-                <text x={n.x} y={n.y - 10} textAnchor="middle" fontSize="8" fill="#737373" fontFamily="var(--font-mono)" fontWeight="500"
+                <text x={n.x} y={n.y - 10} textAnchor="middle" fontSize="8" fill="#6b83a0" fontFamily="var(--font-mono)" fontWeight="500"
                   opacity={isWaypoint ? 0.5 : 1}>
                   {n.id}
                 </text>
@@ -445,69 +450,69 @@ export default function PortMap() {
       )}
 
       {/* Legend */}
-      <div className="absolute bottom-4 left-4 flex flex-wrap gap-3 text-[10px] font-mono text-neutral-400 bg-white/90 px-3 py-1.5 rounded-lg border border-neutral-200 shadow-sm">
-        <span><span className="inline-block w-2 h-2 rounded-full bg-[#525252] mr-1 align-middle" />Crane</span>
-        <span><span className="inline-block w-2 h-2 rounded-full bg-[#16a34a] mr-1 align-middle" />Charge</span>
-        <span><span className="inline-block w-2 h-2 rounded-full bg-[#d4d4d4] mr-1 align-middle" />Waypoint</span>
-        <span><span className="inline-block w-3 h-0.5 bg-[#171717] mr-1 align-middle" />A* Path</span>
-        <span><span className="inline-block w-3 mr-1 align-middle" style={{ borderTop: "1.5px dashed #a3a3a3", height: 0 }} />AGV Route</span>
+      <div className="absolute bottom-4 left-4 flex flex-wrap gap-3 text-[10px] font-mono text-ink-soft bg-white/90 backdrop-blur px-3 py-1.5 rounded-xl border border-line shadow-sm">
+        <span><span className="inline-block w-2 h-2 rounded-full bg-[#475569] mr-1 align-middle" />Crane</span>
+        <span><span className="inline-block w-2 h-2 rounded-full bg-[#10b981] mr-1 align-middle" />Charge</span>
+        <span><span className="inline-block w-2 h-2 rounded-full bg-[#b8c8dd] mr-1 align-middle" />Waypoint</span>
+        <span><span className="inline-block w-3 h-0.5 bg-accent mr-1 align-middle" />A* Path</span>
+        <span><span className="inline-block w-3 mr-1 align-middle" style={{ borderTop: "1.5px dashed #8aa2c0", height: 0 }} />AGV Route</span>
       </div>
 
       {/* A* Popup — always rendered, folds open/closed */}
-      <div className={`absolute top-12 left-3 z-40 w-[280px] bg-white border border-neutral-200 rounded-lg shadow-lg transition-all duration-200 overflow-hidden ${astroPopupOpen ? "opacity-100" : "opacity-0 pointer-events-none max-h-0 border-transparent"}`}
+      <div className={`absolute top-12 left-3 z-40 w-[280px] bg-white border border-line rounded-2xl shadow-xl transition-all duration-200 overflow-hidden ${astroPopupOpen ? "opacity-100" : "opacity-0 pointer-events-none max-h-0 border-transparent"}`}
         onClick={(e) => e.stopPropagation()}>
         <div className="p-3">
           <div className="flex items-center justify-between mb-2">
-            <span className="text-[10px] font-mono text-neutral-400">A* PATHFINDING</span>
-            <button onClick={(e) => { e.stopPropagation(); setAstroPopupOpen(false); }} className="text-neutral-400 hover:text-neutral-600">
+            <span className="text-[10px] font-mono text-ink-faint">A* PATHFINDING</span>
+            <button onClick={(e) => { e.stopPropagation(); setAstroPopupOpen(false); }} className="text-ink-faint hover:text-ink">
               <X className="w-3 h-3" />
             </button>
           </div>
 
           <div className="grid grid-cols-2 gap-2 mb-3">
             <div>
-              <label className="text-[9px] font-mono text-neutral-400 block mb-0.5">START</label>
+              <label className="text-[9px] font-mono text-ink-faint block mb-0.5">START</label>
               <select value={localStart} onChange={(e) => { e.stopPropagation(); setLocalStart(e.target.value); }}
-                className="w-full text-[11px] font-mono bg-neutral-50 border border-neutral-200 rounded px-2 py-1 focus:outline-none">
+                className="w-full text-[11px] font-mono bg-slate-50 border border-line rounded-lg px-2 py-1 focus:outline-none focus:ring-2 focus:ring-accent/30">
                 {nodes.map((n) => <option key={n} value={n}>{n}</option>)}
               </select>
             </div>
             <div>
-              <label className="text-[9px] font-mono text-neutral-400 block mb-0.5">GOAL</label>
+              <label className="text-[9px] font-mono text-ink-faint block mb-0.5">GOAL</label>
               <select value={localEnd} onChange={(e) => { e.stopPropagation(); setLocalEnd(e.target.value); }}
-                className="w-full text-[11px] font-mono bg-neutral-50 border border-neutral-200 rounded px-2 py-1 focus:outline-none">
+                className="w-full text-[11px] font-mono bg-slate-50 border border-line rounded-lg px-2 py-1 focus:outline-none focus:ring-2 focus:ring-accent/30">
                 {nodes.map((n) => <option key={n} value={n}>{n}</option>)}
               </select>
             </div>
           </div>
 
-          <button onClick={(e) => { e.stopPropagation(); runSearch(); }} className="w-full bg-black text-white text-xs font-mono py-1.5 rounded hover:bg-neutral-800 transition-colors mb-3">
+          <button onClick={(e) => { e.stopPropagation(); runSearch(); }} className="w-full bg-navy text-white text-xs font-mono py-1.5 rounded-xl hover:opacity-90 transition-opacity mb-3">
             Run A*
           </button>
 
           {localPath.length > 1 && (
             <div className="grid grid-cols-3 gap-1 mb-3">
-              <div className="bg-neutral-50 rounded px-2 py-1 text-center">
-                <div className="text-[9px] font-mono text-neutral-400">COST</div>
-                <div className="text-xs font-mono font-semibold text-neutral-900">{localPath.length - 1}</div>
+              <div className="bg-slate-50 rounded-lg px-2 py-1 text-center">
+                <div className="text-[9px] font-mono text-ink-faint">COST</div>
+                <div className="text-xs font-mono font-semibold text-ink">{localPath.length - 1}</div>
               </div>
-              <div className="bg-neutral-50 rounded px-2 py-1 text-center">
-                <div className="text-[9px] font-mono text-neutral-400">NODES</div>
-                <div className="text-xs font-mono font-semibold text-neutral-900">{localNodesExpanded}</div>
+              <div className="bg-slate-50 rounded-lg px-2 py-1 text-center">
+                <div className="text-[9px] font-mono text-ink-faint">NODES</div>
+                <div className="text-xs font-mono font-semibold text-ink">{localNodesExpanded}</div>
               </div>
-              <div className="bg-neutral-50 rounded px-2 py-1 text-center">
-                <div className="text-[9px] font-mono text-neutral-400">TIME</div>
-                <div className="text-xs font-mono font-semibold text-neutral-900">{localTimeMs.toFixed(1)}ms</div>
+              <div className="bg-slate-50 rounded-lg px-2 py-1 text-center">
+                <div className="text-[9px] font-mono text-ink-faint">TIME</div>
+                <div className="text-xs font-mono font-semibold text-ink">{localTimeMs.toFixed(1)}ms</div>
               </div>
             </div>
           )}
 
           {localDijkstra && localComparison && (
-            <div className="mb-3 p-2 bg-neutral-50 rounded border border-neutral-200">
-              <div className="text-[9px] font-mono text-neutral-400 mb-1">DIJKSTRA COMPARISON</div>
+            <div className="mb-3 p-2 bg-slate-50 rounded-xl border border-line">
+              <div className="text-[9px] font-mono text-ink-faint mb-1">DIJKSTRA COMPARISON</div>
               <div className="grid grid-cols-2 gap-1 text-[10px] font-mono">
-                <div>Cost: <span className="font-semibold">{Number.isFinite(localComparison.cost) ? localComparison.cost.toFixed(1) : "∞"}</span></div>
-                <div>Nodes: <span className="font-semibold">{localComparison.nodes_expanded}</span></div>
+                <div>Cost: <span className="font-semibold text-ink">{Number.isFinite(localComparison.cost) ? localComparison.cost.toFixed(1) : "∞"}</span></div>
+                <div>Nodes: <span className="font-semibold text-ink">{localComparison.nodes_expanded}</span></div>
               </div>
               {localNodesExpanded > 0 && localComparison.nodes_expanded > 0 && (
                 <div className="text-[9px] font-mono text-amber-600 mt-1">
@@ -518,24 +523,24 @@ export default function PortMap() {
           )}
 
           <div className="space-y-2">
-            <label className="flex items-center gap-2 text-[11px] text-neutral-600 cursor-pointer" onClick={(e) => e.stopPropagation()}>
+            <label className="flex items-center gap-2 text-[11px] text-ink-soft cursor-pointer" onClick={(e) => e.stopPropagation()}>
               <input type="checkbox" checked={localShowProcess}
                 onChange={(e) => setLocalShowProcess(e.target.checked)}
-                className="w-3 h-3 rounded border-neutral-300" />
+                className="w-3 h-3 rounded border-line" />
               Show search process
             </label>
             {localShowProcess && (
               <div>
-                <label className="text-[9px] font-mono text-neutral-400 block mb-0.5">SPEED: {localSpeed.toFixed(1)}x</label>
+                <label className="text-[9px] font-mono text-ink-faint block mb-0.5">SPEED: {localSpeed.toFixed(1)}x</label>
                 <input type="range" min={0.25} max={5} step={0.25} value={localSpeed}
                   onChange={(e) => setLocalSpeed(parseFloat(e.target.value))}
-                  className="w-full h-1 accent-black" />
+                  className="w-full h-1 accent-[var(--color-accent)]" />
               </div>
             )}
-            <label className="flex items-center gap-2 text-[11px] text-neutral-600 cursor-pointer" onClick={(e) => e.stopPropagation()}>
+            <label className="flex items-center gap-2 text-[11px] text-ink-soft cursor-pointer" onClick={(e) => e.stopPropagation()}>
               <input type="checkbox" checked={localDijkstra}
                 onChange={(e) => { setLocalDijkstra(e.target.checked); if (e.target.checked) runSearch(undefined, undefined, true); }}
-                className="w-3 h-3 rounded border-neutral-300" />
+                className="w-3 h-3 rounded border-line" />
               Compare with Dijkstra
             </label>
           </div>
@@ -544,21 +549,21 @@ export default function PortMap() {
 
       {/* Prolog "Why?" panel */}
       {selectedAgv && showWhy && (
-        <div className="absolute top-3 right-3 w-[320px] bg-white border border-neutral-200 rounded-lg shadow-md p-4 z-20" onClick={(e) => e.stopPropagation()}>
+        <div className="absolute top-3 right-3 w-[320px] bg-white border border-line rounded-2xl shadow-xl p-4 z-20" onClick={(e) => e.stopPropagation()}>
           <div className="flex items-center justify-between mb-2">
             <div className="flex items-center gap-1.5">
-              <HelpCircle className="w-4 h-4 text-neutral-400" />
-              <span className="text-[10px] font-mono text-neutral-400">PROLOG RULES</span>
+              <HelpCircle className="w-4 h-4 text-ink-faint" />
+              <span className="text-[10px] font-mono text-ink-faint">PROLOG RULES</span>
             </div>
-            <button onClick={() => setShowWhy(false)} className="text-neutral-400 hover:text-neutral-600"><X className="w-3.5 h-3.5" /></button>
+            <button onClick={() => setShowWhy(false)} className="text-ink-faint hover:text-ink"><X className="w-3.5 h-3.5" /></button>
           </div>
-          <div className="text-xs font-mono text-neutral-700 leading-relaxed whitespace-pre-wrap">{useStore.getState().prologExplanation}</div>
+          <div className="text-xs font-mono text-ink-soft leading-relaxed whitespace-pre-wrap">{useStore.getState().prologExplanation}</div>
         </div>
       )}
 
       {selectedAgv && !showWhy && (
         <button onClick={(e) => { e.stopPropagation(); fetchWhy(selectedAgv.id); }} disabled={loadingWhy}
-          className="absolute top-3 right-3 flex items-center gap-1.5 bg-white border border-neutral-200 rounded px-3 py-1.5 text-xs font-mono text-neutral-500 hover:text-neutral-700 hover:border-neutral-400 transition-colors shadow-sm z-10">
+          className="absolute top-3 right-3 flex items-center gap-1.5 bg-white/90 backdrop-blur border border-line rounded-xl px-3 py-1.5 text-xs font-mono text-ink-soft hover:text-accent-strong hover:border-[var(--color-accent)] transition-colors shadow-sm z-10">
           <HelpCircle className="w-3.5 h-3.5" />
           {loadingWhy ? "..." : "Why?"}
         </button>

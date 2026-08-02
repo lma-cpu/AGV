@@ -1,7 +1,7 @@
 import { useStore } from "../../stores/useStore";
 import { useState } from "react";
-import { BatteryCharging, Zap, RefreshCw, X } from "lucide-react";
-import { batteryColor, isChargingOrRouting } from "../../helpers/battery";
+import { BatteryCharging, Zap, RefreshCw, X, ChevronRight } from "lucide-react";
+import { isChargingOrRouting } from "../../helpers/battery";import { Card, CardTitle, PageHeader, StatusBadge, ProgressBar } from "../ui/ui";
 
 export default function FleetView() {
   const { fleet, selectAgv, searchQuery } = useStore();
@@ -47,132 +47,136 @@ export default function FleetView() {
 
   const selected = fleet.find(a => a.id === detailAgv);
 
-  return (
-    <div className="p-6 flex gap-4 h-full">
-      {/* Table */}
-      <div className="flex-1 min-w-0">
-        <h2 className="text-lg font-semibold text-neutral-900 mb-4">Fleet Management</h2>
-        <div className="bg-white border border-neutral-200 rounded-lg overflow-hidden">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="bg-neutral-50 border-b border-neutral-200">
-                <th className="text-left px-4 py-2.5 text-[10px] font-mono font-medium text-neutral-500 uppercase">ID</th>
-                <th className="text-left px-4 py-2.5 text-[10px] font-mono font-medium text-neutral-500 uppercase">Status</th>
-                <th className="text-left px-4 py-2.5 text-[10px] font-mono font-medium text-neutral-500 uppercase">Battery</th>
-                <th className="text-left px-4 py-2.5 text-[10px] font-mono font-medium text-neutral-500 uppercase">Location</th>
-                <th className="text-left px-4 py-2.5 text-[10px] font-mono font-medium text-neutral-500 uppercase">Destination</th>
-                <th className="text-left px-4 py-2.5 text-[10px] font-mono font-medium text-neutral-500 uppercase">Task</th>
-                <th className="text-left px-4 py-2.5 text-[10px] font-mono font-medium text-neutral-500 uppercase">Priority</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.length === 0 ? (
-                <tr><td colSpan={7} className="px-4 py-8 text-center text-xs text-neutral-400 font-mono">No vehicles match your search</td></tr>
-              ) : filtered.map((agv) => (
-                <tr
-                  key={agv.id}
-                  className={`border-b border-neutral-100 hover:bg-neutral-50 cursor-pointer transition-colors ${
-                    detailAgv === agv.id ? "bg-neutral-50" : ""
-                  }`}
-                  onClick={() => handleSelect(agv.id)}
-                >
-                  <td className="px-4 py-2.5 font-mono text-xs text-neutral-900 font-medium">{agv.id}</td>
-                  <td className="px-4 py-2.5">
-                    <span className="flex items-center gap-1.5 text-xs">
-                      <span className={`w-1.5 h-1.5 rounded-full ${
-                        agv.status === "en_route" ? "bg-black" :
-                        agv.status === "charging" ? "bg-amber-500" :
-                        agv.status === "maintenance" ? "bg-red-500" : "bg-neutral-300"
-                      }`} />
-                      <span className="font-mono text-neutral-600 capitalize">{agv.status.replace("_", " ")}</span>
-                    </span>
-                  </td>
-                  <td className="px-4 py-2.5">
-                    <div className="flex items-center gap-2">
-                      {isChargingOrRouting(agv) && (
-                        <BatteryCharging className="w-3.5 h-3.5 text-amber-500 animate-pulse" />
-                      )}
-                      <div className="w-16 h-1.5 bg-neutral-100 rounded-full overflow-hidden">
-                        <div className="h-full rounded-full" style={{
-                          width: `${agv.battery}%`,
-                          backgroundColor: batteryColor(agv.battery),
-                        }} />
-                      </div>
-                      <span className="font-mono text-xs text-neutral-500">{agv.battery.toFixed(1)}%</span>
-                    </div>
-                  </td>
-                  <td className="px-4 py-2.5 font-mono text-xs text-neutral-500">{agv.current_node}</td>
-                  <td className="px-4 py-2.5 font-mono text-xs text-neutral-500">{agv.destination || "—"}</td>
-                  <td className="px-4 py-2.5 font-mono text-xs text-neutral-500">{agv.current_task_id || "—"}</td>
-                  <td className="px-4 py-2.5 font-mono text-xs text-neutral-500">{agv.priority || "—"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
+  const statusTone = (s: string) =>
+    s === "en_route" ? "accent" : s === "charging" ? "amber" : s === "maintenance" ? "red" : "neutral";
 
-      {/* Detail panel */}
-      {selected && (
-        <div className="w-[340px] shrink-0">
-          <div className="bg-white border border-neutral-200 rounded-lg p-4">
+  return (
+    <div className="w-[min(1240px,100%-2rem)] mx-auto pb-8">
+      <PageHeader
+        eyebrow="Fleet Operations"
+        title="Fleet Management"
+        subtitle={`${fleet.length} automated guided vehicles · live telemetry`}
+        right={<StatusBadge label={`${fleet.filter((a) => a.status === "en_route").length} moving`} tone="accent" />}
+      />
+
+      <div className="grid grid-cols-1 xl:grid-cols-[1fr_340px] gap-4 items-start">
+        {/* Table */}
+        <Card className="!p-0 overflow-hidden" hover={false}>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="bg-slate-50/70 border-b border-line">
+                  <th className="text-left px-4 py-3 text-[10px] font-mono font-medium text-ink-faint uppercase tracking-wide">ID</th>
+                  <th className="text-left px-4 py-3 text-[10px] font-mono font-medium text-ink-faint uppercase tracking-wide">Status</th>
+                  <th className="text-left px-4 py-3 text-[10px] font-mono font-medium text-ink-faint uppercase tracking-wide">Battery</th>
+                  <th className="text-left px-4 py-3 text-[10px] font-mono font-medium text-ink-faint uppercase tracking-wide">Location</th>
+                  <th className="text-left px-4 py-3 text-[10px] font-mono font-medium text-ink-faint uppercase tracking-wide">Destination</th>
+                  <th className="text-left px-4 py-3 text-[10px] font-mono font-medium text-ink-faint uppercase tracking-wide">Task</th>
+                  <th className="text-left px-4 py-3 text-[10px] font-mono font-medium text-ink-faint uppercase tracking-wide">Priority</th>
+                  <th className="px-4 py-3" />
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.length === 0 ? (
+                  <tr><td colSpan={8} className="px-4 py-10 text-center text-xs text-ink-faint font-mono">No vehicles match your search</td></tr>
+                ) : filtered.map((agv) => (
+                  <tr
+                    key={agv.id}
+                    className={`border-b border-line hover:bg-slate-50/60 cursor-pointer transition-colors ${
+                      detailAgv === agv.id ? "bg-slate-50/70" : ""
+                    }`}
+                    onClick={() => handleSelect(agv.id)}
+                  >
+                    <td className="px-4 py-3 font-mono text-xs text-ink font-medium">{agv.id}</td>
+                    <td className="px-4 py-3">
+                      <StatusBadge label={agv.status} tone={statusTone(agv.status)} />
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="flex items-center gap-2 w-32">
+                        {isChargingOrRouting(agv) && (
+                          <BatteryCharging className="w-3.5 h-3.5 text-amber-500 animate-pulse shrink-0" />
+                        )}
+                        <ProgressBar value={agv.battery} className="!h-1.5" barClassName=""
+                          />
+                        <span className="font-mono text-[11px] text-ink-soft whitespace-nowrap">{agv.battery.toFixed(0)}%</span>
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 font-mono text-[11px] text-ink-soft">{agv.current_node}</td>
+                    <td className="px-4 py-3 font-mono text-[11px] text-ink-soft">{agv.destination || "—"}</td>
+                    <td className="px-4 py-3 font-mono text-[11px] text-ink-soft">{agv.current_task_id || "—"}</td>
+                    <td className="px-4 py-3">
+                      <span className="font-mono text-[11px] text-ink-soft">{agv.priority || "—"}</span>
+                    </td>
+                    <td className="px-4 py-3">
+                      <ChevronRight className={`w-3.5 h-3.5 text-ink-faint transition-transform ${detailAgv === agv.id ? "rotate-90 text-accent" : ""}`} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+
+        {/* Detail panel */}
+        {selected ? (
+          <Card hover={false}>
             <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-black" />
-                <span className="text-sm font-semibold text-neutral-900">{selected.id}</span>
-                <span className="text-[10px] font-mono text-neutral-400 capitalize px-2 py-0.5 bg-neutral-100 rounded">{selected.status.replace("_", " ")}</span>
+              <div className="flex items-center gap-2.5">
+                <span className="w-8 h-8 rounded-xl bg-navy text-white flex items-center justify-center text-[10px] font-bold">
+                  {selected.id.replace("AGV-", "")}
+                </span>
+                <div>
+                  <CardTitle>{selected.id}</CardTitle>
+                  <div className="mt-0.5"><StatusBadge label={selected.status} tone={statusTone(selected.status)} /></div>
+                </div>
               </div>
-              <button onClick={() => { setDetailAgv(null); selectAgv(null); }} className="text-neutral-400 hover:text-neutral-600">
-                <X className="w-3.5 h-3.5" />
+              <button onClick={() => { setDetailAgv(null); selectAgv(null); }} className="text-ink-faint hover:text-ink">
+                <X className="w-4 h-4" />
               </button>
             </div>
 
             {/* Specs grid */}
             <div className="grid grid-cols-2 gap-2 mb-4">
-              <div className="bg-neutral-50 rounded p-2">
-                <div className="text-[9px] font-mono text-neutral-400">BATTERY</div>
-                <div className="text-sm font-mono font-semibold text-neutral-900">{selected.battery.toFixed(1)}%</div>
+              <div className="rounded-2xl bg-slate-50/70 border border-line p-3">
+                <div className="text-[9px] font-mono text-ink-faint">BATTERY</div>
+                <div className="text-base font-mono font-semibold text-ink mt-0.5">{selected.battery.toFixed(1)}%</div>
                 {isChargingOrRouting(selected) && (
-                  <div className="text-[9px] font-mono text-amber-600 mt-0.5">
+                  <div className="text-[9px] font-mono text-amber-600 mt-1">
                     <BatteryCharging className="w-3 h-3 inline-block mr-1 animate-pulse" />
                     {selected.charging_state === "charging"
                       ? `Charging at ${selected.charging_station_destination || selected.current_node}`
                       : `Routing to ${selected.charging_station_destination || "charger"}`}
                   </div>
                 )}
-                <div className="w-full h-1 bg-neutral-200 rounded-full mt-1 overflow-hidden">
-                  <div className="h-full rounded-full transition-all" style={{
-                    width: `${selected.battery}%`,
-                    backgroundColor: batteryColor(selected.battery),
-                  }} />
-                </div>
+                <ProgressBar value={selected.battery} className="mt-2 !h-1.5" barClassName=""
+                  />
               </div>
-              <div className="bg-neutral-50 rounded p-2">
-                <div className="text-[9px] font-mono text-neutral-400">SPEED</div>
-                <div className="text-sm font-mono font-semibold text-neutral-900">{selected.speed.toFixed(1)}</div>
-                <div className="text-[9px] font-mono text-neutral-400">m/s</div>
+              <div className="rounded-2xl bg-slate-50/70 border border-line p-3">
+                <div className="text-[9px] font-mono text-ink-faint">SPEED</div>
+                <div className="text-base font-mono font-semibold text-ink mt-0.5">{selected.speed.toFixed(1)}</div>
+                <div className="text-[9px] font-mono text-ink-faint">m/s</div>
               </div>
-              <div className="bg-neutral-50 rounded p-2">
-                <div className="text-[9px] font-mono text-neutral-400">LOCATION</div>
-                <div className="text-sm font-mono font-semibold text-neutral-900">{selected.current_node}</div>
+              <div className="rounded-2xl bg-slate-50/70 border border-line p-3">
+                <div className="text-[9px] font-mono text-ink-faint">LOCATION</div>
+                <div className="text-sm font-mono font-semibold text-ink mt-0.5">{selected.current_node}</div>
               </div>
-              <div className="bg-neutral-50 rounded p-2">
-                <div className="text-[9px] font-mono text-neutral-400">DESTINATION</div>
-                <div className="text-sm font-mono font-semibold text-neutral-900">{selected.destination || "—"}</div>
+              <div className="rounded-2xl bg-slate-50/70 border border-line p-3">
+                <div className="text-[9px] font-mono text-ink-faint">DESTINATION</div>
+                <div className="text-sm font-mono font-semibold text-ink mt-0.5">{selected.destination || "—"}</div>
               </div>
             </div>
 
             {/* Route preview */}
             {route.length > 1 && (
               <div className="mb-4">
-                <div className="text-[9px] font-mono text-neutral-400 mb-1">ROUTE ({route.length - 1} hops)</div>
+                <div className="text-[9px] font-mono text-ink-faint mb-1">ROUTE ({route.length - 1} hops)</div>
                 <div className="flex flex-wrap gap-1">
                   {route.slice(0, 8).map((n, i) => (
-                    <span key={i} className="text-[9px] font-mono bg-neutral-100 text-neutral-600 px-1.5 py-0.5 rounded">
+                    <span key={i} className="text-[9px] font-mono bg-slate-100 text-ink-soft px-1.5 py-0.5 rounded">
                       {n}{i < route.length - 1 && route.length > 1 ? "→" : ""}
                     </span>
                   ))}
-                  {route.length > 8 && <span className="text-[9px] font-mono text-neutral-400">+{route.length - 8} more</span>}
+                  {route.length > 8 && <span className="text-[9px] font-mono text-ink-faint">+{route.length - 8} more</span>}
                 </div>
               </div>
             )}
@@ -180,20 +184,28 @@ export default function FleetView() {
             {/* Actions */}
             <div className="space-y-2">
               <button onClick={() => handleReplan(selected.id)}
-                className="w-full flex items-center justify-center gap-1.5 text-xs font-mono bg-black text-white py-1.5 rounded hover:bg-neutral-800 transition-colors">
+                className="w-full flex items-center justify-center gap-1.5 text-xs font-mono bg-navy text-white py-2 rounded-xl hover:opacity-90 transition-all">
                 <RefreshCw className="w-3 h-3" /> Replan Route
               </button>
               <button onClick={() => handleCharge(selected.id)}
-                className="w-full flex items-center justify-center gap-1.5 text-xs font-mono bg-neutral-100 text-neutral-700 py-1.5 rounded hover:bg-neutral-200 transition-colors">
-                <Zap className="w-3 h-3" /> Force Charge
+                className="w-full flex items-center justify-center gap-1.5 text-xs font-mono bg-accent-soft text-accent-strong py-2 rounded-xl hover:bg-accent/20 transition-all">
+                <Zap className="w-3 h-3" /> Send to Charge
               </button>
               {actionMsg && (
-                <div className="text-[10px] font-mono text-neutral-500 text-center pt-1">{actionMsg}</div>
+                <div className="text-[10px] font-mono text-ink-soft text-center pt-1">{actionMsg}</div>
               )}
             </div>
-          </div>
-        </div>
-      )}
+          </Card>
+        ) : (
+          <Card className="flex flex-col items-center justify-center text-center !py-12" hover={false}>
+            <span className="w-12 h-12 rounded-2xl bg-slate-50 border border-line flex items-center justify-center mb-3">
+              <RefreshCw className="w-5 h-5 text-ink-faint" />
+            </span>
+            <CardTitle>No vehicle selected</CardTitle>
+            <p className="mt-1 text-xs text-ink-soft max-w-[200px]">Select a row to view details, route and control actions.</p>
+          </Card>
+        )}
+      </div>
     </div>
   );
 }
