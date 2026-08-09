@@ -10,14 +10,12 @@ import json
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Response, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
 
 from .simulation import Simulation
 from .ai_assistant import AIAssistant
 from .scenarios import (
-    SCENARIO_DATA_DIR,
     ScenarioSpec,
     ScenarioStore,
     ScenarioPlanner,
@@ -32,7 +30,7 @@ from .tasks import TaskPriority
 # ---------------------------------------------------------------------------
 simulation = Simulation()
 ai = AIAssistant()
-scenario_store = ScenarioStore(SCENARIO_DATA_DIR / "scenarios.db")
+scenario_store = ScenarioStore(Path(__file__).parent / "scenario_data" / "scenarios.db")
 planner = ScenarioPlanner(scenario_store, live_sim=simulation)
 ai.planner = planner
 connected_clients: set[WebSocket] = set()
@@ -395,36 +393,3 @@ async def websocket_endpoint(ws: WebSocket):
         connected_clients.discard(ws)
     except Exception:
         connected_clients.discard(ws)
-
-
-# ---------------------------------------------------------------------------
-# Built SPA (single-origin production deployment)
-# ---------------------------------------------------------------------------
-DIST_DIR = Path(__file__).resolve().parent.parent / "frontend" / "dist"
-
-
-@app.get("/{full_path:path}", include_in_schema=False)
-async def serve_spa(full_path: str):
-    """Serve the built React app from the API so UI + API share one origin.
-
-    Real files (assets, favicon) are returned as-is; every other path falls
-    back to index.html for client-side routing. API/WS paths are excluded so
-    unknown routes there 404 instead of returning the app shell.
-    """
-    if full_path in ("api", "ws") or full_path.startswith(("api/", "ws/")):
-        raise HTTPException(status_code=404, detail="Not found")
-
-    root = DIST_DIR.resolve()
-    target = (root / full_path).resolve() if full_path else root
-    if target != root and root not in target.parents:
-        raise HTTPException(status_code=404, detail="Not found")
-
-    if target.is_file():
-        return FileResponse(target)
-    index = root / "index.html"
-    if index.is_file():
-        return FileResponse(index)
-    return JSONResponse(
-        status_code=404,
-        content={"error": "Frontend not built — run `npm run build` or use the Vite dev server on :5173"},
-    )
