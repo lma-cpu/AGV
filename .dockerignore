@@ -1,0 +1,13 @@
+.git
+node_modules
+frontend/node_modules
+frontend/dist
+backend/.venv
+backend/scenario_data
+backend/__pycache__
+**/__pycache__
+*.pyc
+.env
+design_images
+rag_data
+.DS_Store

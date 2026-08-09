@@ -8,3 +8,15 @@ cd frontend && npm run dev
 Frontend: http://localhost:5173  
 Backend API: http://localhost:8000/docs  
 AI features require a local OpenAI-compatible server (e.g. LM Studio at localhost:1234 or Ollama at localhost:11434), configurable in Settings
+
+# Production (single origin: FastAPI serves the built React app)
+npm --prefix frontend run build
+uvicorn backend.main:app --host 0.0.0.0 --port 8000
+# → open http://localhost:8000  (deep links, /api and /ws all on this origin)
+
+# Container (multi-stage build; SCENARIO_DATA_DIR points runtime state at /data)
+docker build -t harborflow .
+docker run -p 8000:8000 -v $(pwd)/scenario_data:/data -e SCENARIO_DATA_DIR=/data harborflow
+
+# Hosting: deploy render.yaml as a Render Blueprint (or push the Dockerfile to
+# Railway/Fly/HF Spaces). Set SCENARIO_DATA_DIR to a persistent volume.

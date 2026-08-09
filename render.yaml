@@ -1,0 +1,22 @@
+# Render.com blueprint — one web service serving the API + built SPA on a
+# single origin. Docs: https://render.com/docs/blueprint-spec
+#
+# Deploy: connect the repo to Render, or use the "New + > Blueprint" flow and
+# point it at this file.
+services:
+  - type: web
+    name: harborflow
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /
+    envVars:
+      # Persistent SQLite + replay recordings live under this mount.
+      - key: SCENARIO_DATA_DIR
+        value: /data
+    # NOTE: Render persistent disks require a paid plan. On the free plan,
+    # remove this `disk` block — scenario data will reset on each deploy.
+    disk:
+      name: scenario-data
+      mountPath: /data
+      sizeGB: 1

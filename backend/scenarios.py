@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import os
 import sqlite3
 import statistics
 import time
@@ -217,7 +218,10 @@ _MAX_RECORD_FRAMES = 120_000
 _MAX_RECORDINGS = 12
 _RECORDING_FILE_CAP = 300
 _RECORDINGS: "OrderedDict[str, bytes]" = OrderedDict()
-RECORDING_DIR = Path(__file__).resolve().parent / "scenario_data" / "recordings"
+SCENARIO_DATA_DIR = Path(
+    os.environ.get("SCENARIO_DATA_DIR", str(Path(__file__).resolve().parent / "scenario_data"))
+)
+RECORDING_DIR = SCENARIO_DATA_DIR / "recordings"
 
 
 def _frame_fleet(sim: Simulation) -> list[dict]:
