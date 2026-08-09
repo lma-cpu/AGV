@@ -1,23 +1,29 @@
 import { useMemo } from "react";
-import { Activity, BarChart3, Boxes, Clock, Truck, Zap } from "lucide-react";
+import { Activity, BarChart3, Boxes, Clock, Network, Truck, Zap } from "lucide-react";
 import { useStore } from "../../stores/useStore";
 import { Card, CardLabel, CardTitle, PageHeader, StatusBadge, ProgressBar } from "../ui/ui";
 import { Donut, Gauge, AreaChart, Bars } from "../dashboard/charts";
 import { isChargingOrRouting } from "../../helpers/battery";
+import { activeCount, agvsOnly, cranesOnly, fleetActive } from "../../helpers/fleet";
 
 export default function AnalyticsView() {
   const { fleet, graph, tasks, events } = useStore();
+  const agvFleet = agvsOnly(fleet);
+  const agvCount = agvFleet.length;
+  const craneCount = cranesOnly(fleet).length;
 
   const statusSplit = useMemo(() => {
-    const enRoute = fleet.filter((a) => a.status === "en_route").length;
-    const charging = fleet.filter((a) => isChargingOrRouting(a) || a.is_charging).length;
-    const idle = fleet.filter((a) => a.status === "idle").length;
-    const maintenance = fleet.filter((a) => a.status === "maintenance").length;
-    return { enRoute, charging, idle, maintenance };
+    const agvFleet = agvsOnly(fleet);
+    const enRoute = activeCount(agvFleet);
+    const charging = agvFleet.filter((a) => isChargingOrRouting(a) || a.is_charging).length;
+    const idle = agvFleet.filter((a) => a.status === "idle").length;
+    const maintenance = agvFleet.filter((a) => a.status === "maintenance").length;
+    const disabled = agvFleet.filter((a) => a.status === "disabled").length;
+    return { enRoute, charging, idle, maintenance, disabled };
   }, [fleet]);
 
-  const avgBattery = fleet.length ? fleet.reduce((s, a) => s + a.battery, 0) / fleet.length : 0;
-  const avgSpeed = fleet.length ? fleet.reduce((s, a) => s + a.speed, 0) / fleet.length : 0;
+  const avgBattery = agvCount ? agvFleet.reduce((s, a) => s + a.battery, 0) / agvCount : 0;
+  const avgSpeed = fleetActive(agvFleet) && agvCount ? agvFleet.reduce((s, a) => s + a.speed, 0) / agvCount : 0;
 
   const laneLoad = useMemo(() => {
     const buckets = { main: 0, secondary: 0, quay: 0 };
@@ -43,7 +49,7 @@ export default function AnalyticsView() {
 
   const batterySeries = useMemo(() => {
     const counts = [0, 0, 0, 0, 0];
-    for (const a of fleet) {
+    for (const a of agvsOnly(fleet)) {
       const i = Math.min(4, Math.floor(a.battery / 20));
       counts[i] += 1;
     }
@@ -67,6 +73,14 @@ export default function AnalyticsView() {
     return Math.round((tasks.completed.length / total) * 100);
   }, [tasks]);
 
+  const chargingStations = graph.nodes.filter((n) => n.type === "charging").length;
+  const quayCranes = graph.nodes.filter((n) => n.type === "crane").length;
+  const capacity = graph.nodes.length
+    ? Math.min(100, Math.round(((agvCount + tasks.pending.length + tasks.active.length) / Math.max(graph.nodes.length, 1)) * 100))
+    : 0;
+
+  const active = fleetActive(agvFleet);
+
   return (
     <div className="w-[min(1240px,100%-2rem)] mx-auto pb-8">
       <PageHeader
@@ -75,7 +89,7 @@ export default function AnalyticsView() {
         subtitle="Fleet utilization, battery distribution and network load"
         right={
           <div className="flex items-center gap-2">
-            <StatusBadge label={`${fleet.length} AGVs`} tone="blue" />
+            <StatusBadge label={`${agvCount} AGVs · ${craneCount} cranes`} tone="blue" />
             <StatusBadge label="24h window" tone="neutral" />
           </div>
         }
@@ -88,7 +102,7 @@ export default function AnalyticsView() {
             <span className="p-2 rounded-xl bg-accent-soft text-accent-strong"><Truck className="w-4 h-4" /></span>
             <div>
               <CardLabel>Avg Speed</CardLabel>
-              <CardTitle className="mt-0.5">{avgSpeed.toFixed(1)} <span className="text-xs font-mono text-ink-faint">m/s</span></CardTitle>
+              <CardTitle className="mt-0.5">{active ? `${avgSpeed.toFixed(1)}` : "—"} <span className="text-xs font-mono text-ink-faint">m/s</span></CardTitle>
             </div>
           </div>
         </Card>
@@ -127,7 +141,7 @@ export default function AnalyticsView() {
           <CardLabel>Fleet Status</CardLabel>
           <CardTitle className="mt-1">Breakdown</CardTitle>
           <div className="flex items-center justify-center mt-3">
-            <Donut value={statusSplit.enRoute ? (statusSplit.enRoute / fleet.length) * 100 : 0} size={130} stroke={13} label={`${statusSplit.enRoute}`} sub="en route" />
+            <Donut value={statusSplit.enRoute ? (statusSplit.enRoute / agvCount) * 100 : 0} size={130} stroke={13} label={`${statusSplit.enRoute}`} sub="en route" />
           </div>
           <div className="mt-3 grid grid-cols-2 gap-1.5">
             {[
@@ -135,6 +149,7 @@ export default function AnalyticsView() {
               { l: "Charging", v: statusSplit.charging, c: "#34d399" },
               { l: "Idle", v: statusSplit.idle, c: "#94a3b8" },
               { l: "Maint.", v: statusSplit.maintenance, c: "#f43f5e" },
+              { l: "Disabled", v: statusSplit.disabled, c: "#334155" },
             ].map((b) => (
               <div key={b.l} className="flex items-center gap-1.5 text-[10px] font-mono text-ink-soft">
                 <span className="w-1.5 h-1.5 rounded-full" style={{ background: b.c }} />
@@ -176,7 +191,7 @@ export default function AnalyticsView() {
             </div>
             <div>
               <div className="flex justify-between text-[10px] font-mono"><span className="text-ink-soft">Quay</span><span className="text-ink">{laneLoad.quay}</span></div>
-              <ProgressBar value={Math.min((laneLoad.quay / 3) * 100, 100)} className="mt-1" barClassName="bg-blue-500" />
+              <ProgressBar value={Math.min((laneLoad.quay / 3) * 100, 100)} className="mt-1" barClassName="bg-emerald-500" />
             </div>
           </div>
         </Card>
@@ -222,12 +237,12 @@ export default function AnalyticsView() {
             <Boxes className="w-4 h-4 text-ink-faint" />
           </div>
           <div className="mt-3 flex items-center gap-6">
-            <Donut value={statusSplit.enRoute ? (statusSplit.enRoute / fleet.length) * 100 : 0} size={108} stroke={11} sub="moving" />
+            <Donut value={statusSplit.enRoute ? (statusSplit.enRoute / agvCount) * 100 : 0} size={108} stroke={11} sub="moving" />
             <div className="flex-1 space-y-2.5">
               {[
-                { l: "Busy", v: statusSplit.enRoute, m: fleet.length },
-                { l: "Charging", v: statusSplit.charging, m: fleet.length },
-                { l: "Available", v: statusSplit.idle + statusSplit.maintenance, m: fleet.length },
+                { l: "Busy", v: statusSplit.enRoute, m: agvCount },
+                { l: "Charging", v: statusSplit.charging, m: agvCount },
+                { l: "Available", v: statusSplit.idle + statusSplit.maintenance, m: agvCount },
               ].map((r) => (
                 <div key={r.l}>
                   <div className="flex justify-between text-[10px] font-mono mb-1">
@@ -240,7 +255,47 @@ export default function AnalyticsView() {
             </div>
           </div>
         </Card>
+
+        {/* Yard Configuration */}
+        <Card className="xl:col-span-6 col-span-2">
+          <div className="flex items-center justify-between">
+            <div>
+              <CardLabel>Yard</CardLabel>
+              <CardTitle className="mt-1">Yard Configuration</CardTitle>
+            </div>
+            <Network className="w-4 h-4 text-ink-faint" />
+          </div>
+          <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-3">
+              <StatRow label="Nodes" value={graph.nodes.length} pct={100} />
+              <StatRow label="Corridors" value={graph.edges.length} pct={(graph.edges.length / 50) * 100} />
+            </div>
+            <div className="space-y-3">
+              <StatRow label="Charging Stations" value={chargingStations} pct={100} />
+              <StatRow label="Quay Cranes" value={quayCranes} pct={100} />
+            </div>
+          </div>
+          <div className="mt-3 rounded-2xl bg-navy text-white px-4 py-3 flex items-center justify-between">
+            <div>
+              <div className="text-[9px] font-mono uppercase tracking-wide text-white/60">Current load</div>
+              <div className="text-xl font-bold mt-0.5">{capacity}%</div>
+            </div>
+            <Boxes className="w-6 h-6 text-white/50" />
+          </div>
+        </Card>
       </div>
+    </div>
+  );
+}
+
+function StatRow({ label, value, pct }: { label: string; value: number; pct: number }) {
+  return (
+    <div>
+      <div className="flex items-center justify-between text-[10px] font-mono">
+        <span className="text-ink-soft">{label}</span>
+        <span className="text-ink font-semibold">{value}</span>
+      </div>
+      <ProgressBar value={Math.min(pct, 100)} className="mt-1" barClassName="bg-accent" />
     </div>
   );
 }

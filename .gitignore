@@ -9,3 +9,6 @@ backend/.venv/
 
 # Local ChromaDB vector store (regenerable RAG data)
 rag_data/
+
+# What-if planner SQLite store (regenerable runtime state)
+backend/scenario_data/

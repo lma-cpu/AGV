@@ -1,13 +1,19 @@
 import { useStore } from "../../stores/useStore";
 import { useState } from "react";
 import { BatteryCharging, Zap, RefreshCw, X, ChevronRight } from "lucide-react";
-import { isChargingOrRouting } from "../../helpers/battery";import { Card, CardTitle, PageHeader, StatusBadge, ProgressBar } from "../ui/ui";
+import { isChargingOrRouting } from "../../helpers/battery";
+import { Card, CardTitle, PageHeader, StatusBadge, ProgressBar } from "../ui/ui";
+import { agvsOnly, cranesOnly } from "../../helpers/fleet";
 
 export default function FleetView() {
   const { fleet, selectAgv, searchQuery } = useStore();
   const [detailAgv, setDetailAgv] = useState<string | null>(null);
   const [route, setRoute] = useState<string[]>([]);
   const [actionMsg, setActionMsg] = useState("");
+
+  const agvFleet = agvsOnly(fleet);
+  const cranes = cranesOnly(fleet);
+  const agvMoving = agvFleet.filter((a) => a.status === "en_route").length;
 
   const handleSelect = (id: string) => {
     selectAgv(id);
@@ -48,16 +54,40 @@ export default function FleetView() {
   const selected = fleet.find(a => a.id === detailAgv);
 
   const statusTone = (s: string) =>
-    s === "en_route" ? "accent" : s === "charging" ? "amber" : s === "maintenance" ? "red" : "neutral";
+    s === "en_route" ? "accent" : s === "charging" ? "amber" : s === "disabled" ? "dark" : s === "maintenance" ? "red" : "neutral";
 
   return (
     <div className="w-[min(1240px,100%-2rem)] mx-auto pb-8">
       <PageHeader
         eyebrow="Fleet Operations"
         title="Fleet Management"
-        subtitle={`${fleet.length} automated guided vehicles · live telemetry`}
-        right={<StatusBadge label={`${fleet.filter((a) => a.status === "en_route").length} moving`} tone="accent" />}
+        subtitle={`${agvFleet.length} automated guided vehicles · ${cranes.length} cranes · live telemetry`}
+        right={<StatusBadge label={`${agvMoving} moving`} tone="accent" />}
       />
+
+      {/* Crane strip */}
+      {cranes.length > 0 && (
+        <div className="mb-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {cranes.map((c) => (
+            <div key={c.id} className="card !p-3 flex items-center gap-3">
+              <span className="w-9 h-9 rounded-xl bg-navy text-white flex items-center justify-center text-[10px] font-bold">
+                {c.id.replace("CRANE-", "C")}
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="text-xs font-mono font-semibold text-ink">{c.id}</div>
+                <div className="text-[10px] font-mono text-ink-soft truncate">
+                  {c.towing
+                    ? `towing ${c.towing}${c.destination ? ` → ${c.destination}` : ""}`
+                    : c.status === "en_route"
+                      ? `rescuing ${c.current_node}`
+                      : c.status}
+                </div>
+              </div>
+              <StatusBadge label={c.towing ? "towing" : c.status} tone={c.towing ? "accent" : "neutral"} />
+            </div>
+          ))}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 xl:grid-cols-[1fr_340px] gap-4 items-start">
         {/* Table */}

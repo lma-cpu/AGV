@@ -7,4 +7,4 @@ source backend/.venv/bin/activate && uvicorn backend.main:app --port 8000 --relo
 cd frontend && npm run dev
 Frontend: http://localhost:5173  
 Backend API: http://localhost:8000/docs  
-AI features require Ollama at localhost:11434 (configurable in Settings)
+AI features require a local OpenAI-compatible server (e.g. LM Studio at localhost:1234 or Ollama at localhost:11434), configurable in Settings

@@ -5,26 +5,28 @@ import {
   Boxes,
   LayoutGrid,
   Truck,
-  Map,
+  ClipboardList,
+  Route,
   BarChart3,
   FileText,
-  Bot,
+  FlaskConical,
   Search,
   Bell,
   Settings,
   Sun,
   Moon,
-  ChevronDown,
+  Sparkles,
 } from "lucide-react";
 import type { ViewType } from "../../types";
 
 const NAV: { label: string; view: ViewType; icon: typeof LayoutGrid }[] = [
   { label: "Dashboard", view: "dashboard", icon: LayoutGrid },
   { label: "Fleet", view: "fleet", icon: Truck },
-  { label: "Yard", view: "yard", icon: Map },
+  { label: "Tasks", view: "tasks", icon: ClipboardList },
+  { label: "Operations", view: "yard", icon: Route },
   { label: "Analytics", view: "analytics", icon: BarChart3 },
   { label: "Reports", view: "reports", icon: FileText },
-  { label: "AI Assistant", view: "ai", icon: Bot },
+  { label: "Planner", view: "planner", icon: FlaskConical },
 ];
 
 function formatNotificationTime(ts: number): string {
@@ -39,9 +41,12 @@ export default function TopNav() {
     setSearchQuery,
     notifications,
     clearNotifications,
-    accent,
-    setAccent,
+    dark,
+    setDark,
+    aiChatOpen,
     setAiChatOpen,
+    aiUnread,
+    setAiUnread,
   } = useStore();
 
   const [searchOpen, setSearchOpen] = useState(false);
@@ -71,7 +76,7 @@ export default function TopNav() {
     setSearchOpen(false);
   };
 
-  const toggleTheme = () => setAccent(accent === "orange" ? "blue" : "orange");
+  const toggleTheme = () => setDark(!dark);
 
   return (
     <div className="sticky top-4 z-40 mx-auto w-[min(1240px,calc(100%-2rem))]">
@@ -255,22 +260,31 @@ export default function TopNav() {
           {/* Theme toggle */}
           <button
             onClick={toggleTheme}
-            aria-label="Toggle theme accent"
+            aria-label="Toggle dark mode"
             className="w-9 h-9 rounded-xl flex items-center justify-center text-ink-soft hover:bg-slate-100 transition-colors"
           >
-            {accent === "orange" ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            {dark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </button>
 
-          {/* Avatar */}
+          {/* AI assistant */}
           <button
-            onClick={() => setAiChatOpen(true)}
-            className="flex items-center gap-1.5 pl-1 pr-1.5 h-9 rounded-xl hover:bg-slate-100 transition-colors"
-            title="Open AI assistant"
+            onClick={() => {
+              setAiChatOpen(!aiChatOpen);
+              if (!aiChatOpen) setAiUnread(0);
+            }}
+            id="ai-chat-trigger"
+            aria-label="Open AI assistant"
+            title="AI assistant"
+            className={`relative w-9 h-9 rounded-xl flex items-center justify-center transition-colors ${
+              aiChatOpen ? "bg-accent text-white" : "text-ink-soft hover:bg-slate-100"
+            }`}
           >
-            <span className="w-7 h-7 rounded-full bg-gradient-to-br from-accent to-blue-500 text-white flex items-center justify-center text-[10px] font-bold">
-              OP
-            </span>
-            <ChevronDown className="w-3 h-3 text-ink-faint hidden sm:block" />
+            <Sparkles className="w-4 h-4" />
+            {aiUnread > 0 && (
+              <span className="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-bold flex items-center justify-center">
+                {aiUnread}
+              </span>
+            )}
           </button>
         </div>
       </div>

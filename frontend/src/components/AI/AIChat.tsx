@@ -1,30 +1,103 @@
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useEffect } from "react";
+import { motion, AnimatePresence } from "framer-motion";
 import { useStore } from "../../stores/useStore";
-import { Send, X, Bot } from "lucide-react";
+import { Send, X, Bot, Trash2, GripVertical, Sparkles } from "lucide-react";
+
+const SUGGESTIONS = ["Fleet status", "Low battery"];
+
+const autoGrow = (el: HTMLTextAreaElement) => {
+  el.style.height = "auto";
+  el.style.height = `${Math.min(el.scrollHeight, 96)}px`;
+};
 
 export default function AIChat() {
-  const { aiChatOpen, setAiChatOpen, aiChatMessages, setAiChatMessages } = useStore();
+  const { aiChatOpen, setAiChatOpen, aiChatMessages, setAiChatMessages, setAiUnread } = useStore();
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
-  const dragRef = useRef<{ dragging: boolean; startX: number; startY: number; origX: number; origY: number }>({ dragging: false, startX: 0, startY: 0, origX: 0, origY: 0 });
+  const [online, setOnline] = useState<boolean | null>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const openRef = useRef(aiChatOpen);
+  const dragRef = useRef({ dragging: false, startX: 0, startY: 0, origX: 0, origY: 0 });
+  const draggingRef = useRef(false);
+
+  useEffect(() => {
+    openRef.current = aiChatOpen;
+  }, [aiChatOpen]);
+
+  useEffect(() => {
+    if (!aiChatOpen) return;
+    let alive = true;
+    const check = async () => {
+      try {
+        const resp = await fetch("/api/ai/health");
+        const data = await resp.json();
+        if (alive) setOnline(!!data.online);
+      } catch {
+        if (alive) setOnline(false);
+      }
+    };
+    check();
+    const id = setInterval(check, 15000);
+    return () => {
+      alive = false;
+      clearInterval(id);
+    };
+  }, [aiChatOpen]);
+
+  useEffect(() => {
+    if (!aiChatOpen) return;
+    inputRef.current?.focus();
+    requestAnimationFrame(() => inputRef.current && autoGrow(inputRef.current));
+  }, [aiChatOpen]);
 
   useEffect(() => {
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [aiChatMessages]);
+  }, [aiChatMessages, loading, aiChatOpen]);
 
-  const onMouseDown = useCallback((e: React.MouseEvent) => {
+  useEffect(() => {
+    if (aiChatOpen && !pos) {
+      inputRef.current?.focus();
+    }
+  }, [pos, aiChatOpen]);
+
+  useEffect(() => {
+    if (!aiChatOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setAiChatOpen(false);
+    };
+    const onDown = (e: PointerEvent) => {
+      if (draggingRef.current) return;
+      const target = e.target as HTMLElement;
+      if (panelRef.current?.contains(target)) return;
+      if (target.id === "ai-chat-trigger") return;
+      setAiChatOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("pointerdown", onDown);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("pointerdown", onDown);
+    };
+  }, [aiChatOpen, setAiChatOpen]);
+
+  const onDragStart = (e: React.MouseEvent) => {
+    const rect = panelRef.current?.getBoundingClientRect();
+    const base = pos ?? (rect ? { x: rect.left, y: rect.top } : null);
+    if (!base) return;
     const d = dragRef.current;
     d.dragging = true;
+    draggingRef.current = true;
     d.startX = e.clientX;
     d.startY = e.clientY;
-    d.origX = pos?.x ?? (window.innerWidth - 380 - 320);
-    d.origY = pos?.y ?? (window.innerHeight - 400 - 160);
-    setPos({ x: d.origX, y: d.origY });
-  }, [pos]);
+    d.origX = base.x;
+    d.origY = base.y;
+    setPos({ x: base.x, y: base.y });
+  };
 
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
@@ -32,7 +105,10 @@ export default function AIChat() {
       if (!d.dragging) return;
       setPos({ x: d.origX + e.clientX - d.startX, y: d.origY + e.clientY - d.startY });
     };
-    const onUp = () => { dragRef.current.dragging = false; };
+    const onUp = () => {
+      dragRef.current.dragging = false;
+      draggingRef.current = false;
+    };
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
     return () => {
@@ -41,94 +117,206 @@ export default function AIChat() {
     };
   }, []);
 
-  const sendMessage = async () => {
-    if (!input.trim() || loading) return;
-    const userMsg = input.trim();
+  const sendMessage = async (text?: string) => {
+    const message = (text ?? input).trim();
+    if (!message || loading) return;
     setInput("");
-    const userMessage = { role: "user", content: userMsg };
-    setAiChatMessages([...aiChatMessages, userMessage]);
+    if (inputRef.current) inputRef.current.style.height = "auto";
+    const userMessage = { role: "user", content: message };
+    const pending = [...aiChatMessages, userMessage];
+    setAiChatMessages(pending);
     setLoading(true);
+
+    const finish = (content: string) => {
+      setAiChatMessages([...pending, { role: "assistant", content }]);
+      setLoading(false);
+      if (!openRef.current) setAiUnread(useStore.getState().aiUnread + 1);
+    };
 
     try {
       const resp = await fetch("/api/ai/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: userMsg + " Be very concise — 1-2 sentences. Plain text only." }),
+        body: JSON.stringify({ message: message + " Be very concise — 1-2 sentences. Plain text only." }),
       });
       const data = await resp.json();
-      setAiChatMessages([...aiChatMessages, userMessage, { role: "assistant", content: data.reply }]);
+      finish(data.reply);
     } catch {
-      setAiChatMessages([...aiChatMessages, userMessage, { role: "assistant", content: "Error: could not reach AI assistant. Ensure your local AI provider is running and the endpoint URL is correct." }]);
+      finish("Error: could not reach AI assistant. Ensure your local AI provider is running and the endpoint URL is correct.");
     }
-    setLoading(false);
   };
 
-  if (!aiChatOpen) return null;
+  const clearChat = () => setAiChatMessages([]);
 
   return (
-    <div
-      className="fixed w-[380px] h-[420px] bg-white/95 backdrop-blur-xl border border-line rounded-2xl shadow-[0_24px_60px_-20px_rgba(23,61,116,0.35)] flex flex-col z-50"
-      style={pos ? { left: pos.x, top: pos.y } : { bottom: "160px", right: "320px" }}
-    >
-      {/* Header */}
-      <div
-        className="flex items-center justify-between px-4 py-3 border-b border-line cursor-grab select-none rounded-t-2xl"
-        onMouseDown={onMouseDown}
-      >
-        <div className="flex items-center gap-2.5">
-          <span className="w-7 h-7 rounded-xl bg-accent text-white flex items-center justify-center">
-            <Bot className="w-4 h-4" />
-          </span>
-          <div>
-            <span className="block text-xs font-semibold text-ink">AI Overseer</span>
-            <span className="text-[9px] font-mono text-ink-faint">Local AI · ollama/lmstudio</span>
-          </div>
-        </div>
-        <button onClick={() => setAiChatOpen(false)} className="text-ink-faint hover:text-ink">
-          <X className="w-4 h-4" />
-        </button>
-      </div>
+    <AnimatePresence>
+      {aiChatOpen && (
+        <motion.div
+          key="ai-chat-panel"
+          ref={panelRef}
+          initial={{ opacity: 0, y: 14, scale: 0.97 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={{ opacity: 0, y: 14, scale: 0.97 }}
+          transition={{ duration: 0.18, ease: "easeOut" }}
+          style={pos ? { left: pos.x, top: pos.y } : undefined}
+          className={`fixed z-50 flex flex-col bg-white/95 backdrop-blur-xl border border-line rounded-2xl shadow-[0_24px_60px_-20px_rgba(23,61,116,0.35)] ${
+            pos
+              ? "w-[min(380px,calc(100vw-2rem))] h-[420px]"
+              : "inset-x-3 bottom-3 h-[min(72vh,560px)] sm:inset-x-auto sm:bottom-auto sm:top-[84px] sm:right-4 sm:h-[420px] sm:w-[380px]"
+          }`}
+        >
+          {/* Arrow notch (desktop, pre-drag) */}
+          {!pos && (
+            <span className="hidden sm:block absolute -top-[7px] right-[30px] w-3 h-3 rotate-45 bg-white border-t border-l border-line rounded-tl" />
+          )}
 
-      {/* Messages */}
-      <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-3 space-y-3 soft-scroll">
-        {aiChatMessages.length === 0 && (
-          <div className="text-center text-xs text-ink-faint font-mono py-8">
-            Ask about fleet status, routing, or anomalies...
-          </div>
-        )}
-        {aiChatMessages.map((msg, i) => (
-          <div key={i} className={`text-xs leading-relaxed ${msg.role === "user" ? "text-right" : ""}`}>
-            <div className={`inline-block px-3 py-2 rounded-2xl max-w-[90%] text-left ${
-              msg.role === "user"
-                ? "bg-navy text-white rounded-br-md"
-                : "bg-slate-100 text-ink-soft rounded-bl-md"
-            }`}>
-              {msg.content}
+          {/* Header */}
+          <div className="flex items-center justify-between px-4 py-3 border-b border-line rounded-t-2xl">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="relative shrink-0 w-8 h-8 rounded-xl bg-gradient-to-br from-accent to-amber-500 text-white flex items-center justify-center shadow-sm">
+                <Bot className="w-4 h-4" />
+                <span
+                  className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-white ${
+                    online === false ? "bg-rose-400" : "bg-emerald-400"
+                  }`}
+                />
+              </span>
+              <div className="min-w-0">
+                <span className="block text-xs font-semibold text-ink">AI Overseer</span>
+                <span className="block text-[9px] font-mono text-ink-faint truncate">
+                  {online === null ? "checking provider…" : online ? "online · local model" : "provider offline"}
+                </span>
+              </div>
+            </div>
+            <div className="flex items-center gap-0.5 shrink-0">
+              <button
+                onMouseDown={onDragStart}
+                title="Drag to reposition"
+                className="cursor-grab active:cursor-grabbing p-1.5 rounded-lg text-ink-faint hover:bg-slate-100 hover:text-ink transition-colors"
+              >
+                <GripVertical className="w-4 h-4" />
+              </button>
+              <button
+                onClick={clearChat}
+                title="Clear chat"
+                disabled={aiChatMessages.length === 0}
+                className="p-1.5 rounded-lg text-ink-faint hover:bg-slate-100 hover:text-ink transition-colors disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-ink-faint"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+              <button
+                onClick={() => setAiChatOpen(false)}
+                title="Close"
+                className="p-1.5 rounded-lg text-ink-faint hover:bg-slate-100 hover:text-ink transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
           </div>
-        ))}
-        {loading && (
-          <div className="text-xs text-ink-faint font-mono">Thinking...</div>
-        )}
-      </div>
 
-      {/* Input */}
-      <div className="px-3 py-2.5 border-t border-line flex gap-2">
-        <input
-          type="text"
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && sendMessage()}
-          placeholder="Ask the AI assistant..."
-          className="flex-1 px-3 py-2 text-xs bg-slate-50 border border-line rounded-xl focus:outline-none focus:ring-2 focus:ring-accent/30"
-        />
-        <button
-          onClick={sendMessage}
-          disabled={loading || !input.trim()}
-          className="p-2 bg-navy text-white rounded-xl disabled:opacity-30 hover:opacity-90 transition-opacity"
+          {/* Messages */}
+          <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-4 space-y-4 soft-scroll">
+            {aiChatMessages.length === 0 ? (
+              <div className="flex flex-col items-center text-center py-6 space-y-4">
+                <span className="w-10 h-10 rounded-2xl bg-accent-soft text-accent-strong flex items-center justify-center">
+                  <Sparkles className="w-4.5 h-4.5" />
+                </span>
+                <p className="text-xs text-ink-soft font-mono">Ask about fleet status, routing, or anomalies.</p>
+                <div className="flex flex-wrap justify-center gap-2">
+                  {SUGGESTIONS.map((s) => (
+                    <button
+                      key={s}
+                      onClick={() => sendMessage(s)}
+                      className="px-3 py-1.5 rounded-full border border-line bg-slate-50 text-[11px] font-medium text-ink-soft hover:bg-accent-soft hover:text-accent-strong hover:border-accent/30 transition-colors"
+                    >
+                      {s}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              aiChatMessages.map((msg, i) => (
+                <Message key={i} role={msg.role} content={msg.content} />
+              ))
+            )}
+            {loading && <TypingIndicator />}
+          </div>
+
+          {/* Input */}
+          <div className="px-3 py-2.5 border-t border-line">
+            <div className="flex gap-2 items-end">
+              <textarea
+                ref={inputRef}
+                value={input}
+                rows={1}
+                onChange={(e) => {
+                  setInput(e.target.value);
+                  autoGrow(e.target);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    sendMessage();
+                  }
+                }}
+                placeholder="Ask the AI assistant…"
+                className="flex-1 max-h-24 resize-none px-3 py-2 text-xs bg-slate-50 border border-line rounded-xl focus:outline-none focus:ring-2 focus:ring-accent/30"
+              />
+              <button
+                onClick={() => sendMessage()}
+                disabled={loading || !input.trim()}
+                className="p-2 bg-navy text-white rounded-xl disabled:opacity-30 hover:opacity-90 transition-opacity"
+              >
+                <Send className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <div className="mt-1.5 px-0.5 text-[9px] font-mono text-ink-faint">
+              Enter to send · Shift+Enter for newline
+            </div>
+          </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}
+
+function Message({ role, content }: { role: string; content: string }) {
+  const isUser = role === "user";
+  return (
+    <div className={`flex gap-2.5 ${isUser ? "flex-row-reverse" : ""}`}>
+      {!isUser && (
+        <span className="shrink-0 w-6 h-6 rounded-lg bg-accent-soft text-accent-strong flex items-center justify-center mt-0.5">
+          <Bot className="w-3 h-3" />
+        </span>
+      )}
+      <div className={`max-w-[85%] ${isUser ? "text-right" : ""}`}>
+        <div
+          className={`inline-block px-3 py-2 rounded-2xl text-xs leading-relaxed text-left whitespace-pre-wrap break-words ${
+            isUser ? "bg-navy text-white rounded-br-md" : "bg-slate-100 text-ink-soft rounded-bl-md"
+          }`}
         >
-          <Send className="w-3.5 h-3.5" />
-        </button>
+          {content}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function TypingIndicator() {
+  return (
+    <div className="flex gap-2.5">
+      <span className="shrink-0 w-6 h-6 rounded-lg bg-accent-soft text-accent-strong flex items-center justify-center mt-0.5">
+        <Bot className="w-3 h-3" />
+      </span>
+      <div className="px-3 py-2.5 rounded-2xl rounded-bl-md bg-slate-100 flex items-center gap-1">
+        {[0, 1, 2].map((i) => (
+          <motion.span
+            key={i}
+            className="w-1.5 h-1.5 rounded-full bg-ink-faint"
+            animate={{ opacity: [0.3, 1, 0.3], y: [0, -2, 0] }}
+            transition={{ duration: 0.9, repeat: Infinity, delay: i * 0.15 }}
+          />
+        ))}
       </div>
     </div>
   );

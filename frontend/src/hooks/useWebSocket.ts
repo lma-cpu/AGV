@@ -3,6 +3,8 @@ import { useStore } from "../stores/useStore";
 
 export function useWebSocket() {
   const wsRef = useRef<WebSocket | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const notifiedIdsRef = useRef<Set<string>>(new Set());
   const { setGraph, setFleet, setEvents, setTasks, addNotification } = useStore();
 
   useEffect(() => {
@@ -48,51 +50,52 @@ export function useWebSocket() {
 
     void loadInitialState();
 
-    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const ws = new WebSocket(`${protocol}//${wsBase}/ws`);
-    wsRef.current = ws;
+    const connect = () => {
+      const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+      const ws = new WebSocket(`${protocol}//${wsBase}/ws`);
+      wsRef.current = ws;
 
-    ws.onopen = () => {
-      console.log("[HarborFlow] WebSocket connected");
-    };
+      ws.onopen = () => {
+        console.log("[HarborFlow] WebSocket connected");
+      };
 
-    ws.onmessage = (event) => {
-      try {
-        const data = JSON.parse(event.data);
-        if (data.type === "initial_state" || data.type === "state_update") {
-          if (data.graph) setGraph(data.graph);
-          if (data.fleet?.agvs) setFleet(data.fleet.agvs);
-          if (data.events) setEvents(data.events);
-          if (data.tasks) setTasks(data.tasks);
-          if (data.fleet?.agvs) {
-            for (const agv of data.fleet.agvs) {
-              if (agv.status === "maintenance") {
-                addNotification({
-                  id: `maint-${agv.id}`,
-                  type: "maintenance",
-                  message: `${agv.id} in maintenance`,
-                  severity: "critical",
-                  agv_id: agv.id,
-                  timestamp: Date.now() / 1000,
-                });
+      ws.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data);
+          if (data.type === "initial_state" || data.type === "state_update") {
+            if (data.graph) setGraph(data.graph);
+            if (data.fleet?.agvs) setFleet(data.fleet.agvs);
+            if (data.tasks) setTasks(data.tasks);
+            if (data.events) {
+              setEvents(data.events);
+              for (const ev of data.events) {
+                if (ev.severity && ev.severity !== "info" && ev.id && !notifiedIdsRef.current.has(ev.id)) {
+                  if (notifiedIdsRef.current.size > 200) notifiedIdsRef.current.clear();
+                  notifiedIdsRef.current.add(ev.id);
+                  addNotification(ev);
+                }
               }
             }
           }
+        } catch {
+          // ignore parse errors
         }
-      } catch {
-        // ignore parse errors
-      }
+      };
+
+      ws.onclose = () => {
+        console.log("[HarborFlow] WebSocket disconnected, reconnecting in 2s...");
+        wsRef.current = null;
+        if (timerRef.current) clearTimeout(timerRef.current);
+        timerRef.current = setTimeout(connect, 2000);
+      };
     };
 
-    ws.onclose = () => {
-      console.log("[HarborFlow] WebSocket disconnected, reconnecting in 2s...");
-      setTimeout(() => {
-        wsRef.current = null;
-      }, 2000);
-    };
+    connect();
 
     return () => {
-      ws.close();
+      if (timerRef.current) clearTimeout(timerRef.current);
+      wsRef.current?.close();
+      wsRef.current = null;
     };
   }, [setGraph, setFleet, setEvents, setTasks, addNotification]);
 

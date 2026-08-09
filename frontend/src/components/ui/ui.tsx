@@ -10,14 +10,16 @@ export function Card({
   className = "",
   hover = true,
   style,
+  id,
 }: {
   children: ReactNode;
   className?: string;
   hover?: boolean;
   style?: React.CSSProperties;
+  id?: string;
 }) {
   return (
-    <div className={`card ${hover ? "card-hover" : ""} ${className}`} style={style}>
+    <div id={id} className={`card ${hover ? "card-hover" : ""} ${className}`} style={style}>
       {children}
     </div>
   );
@@ -35,23 +37,6 @@ export function CardTitle({ children, className = "" }: { children: ReactNode; c
   return <h3 className={`text-[15px] font-semibold text-ink ${className}`}>{children}</h3>;
 }
 
-/* ------------------------------------------------------------------ */
-/* Status dot                                                          */
-/* ------------------------------------------------------------------ */
-export function StatusDot({ status, className = "" }: { status: string; className?: string }) {
-  const color =
-    status === "en_route" ? "bg-accent" :
-    status === "charging" ? "bg-amber-400" :
-    status === "maintenance" ? "bg-rose-500" :
-    status === "offline" ? "bg-neutral-300" :
-    "bg-emerald-400";
-  return (
-    <span className={`relative inline-flex w-2 h-2 rounded-full ${color} ${className}`}>
-      {status === "en_route" && <span className="absolute inset-0 rounded-full bg-accent animate-ping opacity-30" />}
-    </span>
-  );
-}
-
 export function StatusBadge({ label, tone = "neutral", className = "" }: { label: string; tone?: string; className?: string }) {
   const tones: Record<string, string> = {
     neutral: "bg-slate-100 text-slate-600",
@@ -60,6 +45,7 @@ export function StatusBadge({ label, tone = "neutral", className = "" }: { label
     amber: "bg-amber-50 text-amber-600",
     red: "bg-rose-50 text-rose-600",
     green: "bg-emerald-50 text-emerald-600",
+    dark: "bg-slate-700 text-slate-100",
   };
   return (
     <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-medium capitalize ${tones[tone] || tones.neutral} ${className}`}>

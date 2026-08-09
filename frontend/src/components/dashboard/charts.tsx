@@ -9,7 +9,7 @@ export function Donut({
   size = 120,
   stroke = 12,
   color = "var(--color-accent)",
-  track = "#eaf0f8",
+  track = "var(--chart-track)",
   label,
   sub,
 }: {
@@ -74,7 +74,7 @@ export function Gauge({
         <path
           d={`M ${stroke / 2} ${size / 2} A ${r} ${r} 0 0 1 ${size - stroke / 2} ${size / 2}`}
           fill="none"
-          stroke="#eaf0f8"
+          stroke="var(--chart-track)"
           strokeWidth={stroke}
           strokeLinecap="round"
         />

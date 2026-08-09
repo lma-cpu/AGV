@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
+from typing import Callable
 
 
 @dataclass
@@ -16,7 +17,8 @@ class Anomaly:
 
 
 class AnomalyDetector:
-    def __init__(self) -> None:
+    def __init__(self, clock: Callable[[], float] = time.time) -> None:
+        self.clock = clock
         self.last_positions: dict[str, tuple[float, float, float]] = {}  # agv_id -> (x, y, timestamp)
         self.low_battery_threshold: float = 25.0
         self.stuck_threshold_s: float = 10.0
@@ -25,13 +27,18 @@ class AnomalyDetector:
 
     def check(self, agvs: list[dict], events: list[dict]) -> list[Anomaly]:
         anomalies: list[Anomaly] = []
-        now = time.time()
+        now = self.clock()
 
         for agv in agvs:
             agv_id = agv["id"]
             battery = agv["battery"]
             status = agv["status"]
             x, y = agv["x"], agv["y"]
+
+            # Cranes never drain or get stuck on a route in the same sense as
+            # AGVs; keep their rescue runs out of AGV anomaly KPIs.
+            if agv.get("is_crane"):
+                continue
 
             # Low battery
             if battery < self.low_battery_threshold and status != "charging":
@@ -80,6 +87,8 @@ class AnomalyDetector:
         # Congestion check
         node_usage: dict[str, int] = {}
         for agv in agvs:
+            if agv.get("is_crane"):
+                continue
             if agv["status"] == "en_route" and agv.get("path"):
                 for node in agv["path"][agv.get("path_index", 0):]:
                     node_usage[node] = node_usage.get(node, 0) + 1

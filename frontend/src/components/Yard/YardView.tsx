@@ -4,25 +4,27 @@ import { useStore } from "../../stores/useStore";
 import PortMap from "../Map/PortMap";
 import { Card, CardLabel, CardTitle, PageHeader, StatusBadge } from "../ui/ui";
 import { isChargingOrRouting } from "../../helpers/battery";
+import { agvsOnly } from "../../helpers/fleet";
 
 export default function YardView() {
   const { fleet, graph } = useStore();
 
   const stats = useMemo(() => {
-    const charging = fleet.filter((a) => isChargingOrRouting(a) || a.is_charging).length;
-    const enRoute = fleet.filter((a) => a.status === "en_route").length;
+    const agvFleet = agvsOnly(fleet);
+    const charging = agvFleet.filter((a) => isChargingOrRouting(a) || a.is_charging).length;
+    const enRoute = agvFleet.filter((a) => a.status === "en_route").length;
     const congested = graph.edges.filter((e) => e.congestion > 0).length;
     const stations = graph.nodes.filter((n) => n.type === "charging").length;
-    const occupied = fleet.filter((a) => a.charging_state === "charging" && a.charging_station_destination).length;
+    const occupied = agvFleet.filter((a) => a.charging_state === "charging" && a.charging_station_destination).length;
     return { charging, enRoute, congested, stations, occupied };
   }, [fleet, graph]);
 
   return (
     <div className="w-[min(1240px,100%-2rem)] mx-auto pb-8">
       <PageHeader
-        eyebrow="Yard Operations"
-        title="Control Center"
-        subtitle="Live facility map with pathfinding, congestion and fleet routing"
+        eyebrow="Operations & Routing"
+        title="Pathfinding & Routing"
+        subtitle="Interactive yard map with A*, Dijkstra comparison, congestion and live AGV routing"
         right={
           <div className="flex items-center gap-2">
             <StatusBadge label="live telemetry" tone="green" />

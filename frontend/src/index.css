@@ -1,5 +1,7 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme {
   --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "SF Pro Display", sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
@@ -19,10 +21,124 @@
   --color-ice-strong: #dbe9f8;
 }
 
-.theme-blue {
-  --color-accent: #2563eb;
-  --color-accent-strong: #1d4ed8;
-  --color-accent-soft: #eef4ff;
+/* 2D PortMap palette */
+:root {
+  --map-bg: #f4f8fd;
+  --map-block: #eef4fb;
+  --map-block-stroke: #d8e4f2;
+  --map-block-label: #93a8c6;
+  --map-area-label: #8aa2c0;
+  --map-node-stroke: #ffffff;
+  --map-node-label: #6b83a0;
+  --map-road: #b6c6db;
+  --map-route: #8aa2c0;
+  --map-open: #3b82f6;
+  --map-explored: #22c55e;
+  --map-path-final: #ef4444;
+  --map-charge-fill: #f0fdf4;
+  --map-charge-stroke: #bbf7d0;
+  --map-charge-text: #16a34a;
+  --map-charge-sub: #86efac;
+  --map-gate-fill: #fefce8;
+  --map-gate-stroke: #fde68a;
+  --map-gate-text: #ca8a04;
+  --map-gate-sub: #fde68a;
+  --map-yard-fill: #eef2ff;
+  --map-yard-stroke: #c7d2fe;
+  --map-yard-text: #6366f1;
+  --map-yard-sub: #6366f1;
+  --map-node-crane: #475569;
+  --map-node-block: #94a3b8;
+  --map-waypoint: #b8c8dd;
+  --map-congestion-0: #d4e0f0;
+  --chart-track: #eaf0f8;
+}
+
+/* ------------------------------------------------------------------ */
+/* Dark "control room" theme                                           */
+/* ------------------------------------------------------------------ */
+.dark {
+  --color-canvas: #0b1424;
+  --color-ink: #e6edf7;
+  --color-ink-soft: #a6b3c7;
+  --color-ink-faint: #5d6c82;
+  --color-line: #1b2a3e;
+
+  --color-accent: #f97316;
+  --color-accent-strong: #fb923c;
+  --color-accent-soft: #2a1a0e;
+
+  --color-navy: #1f3a5c;
+  --color-ice: #12233b;
+  --color-ice-strong: #1a3050;
+
+  --color-card: #121c2c;
+
+  /* Remap hardcoded light utilities to dark surfaces */
+  --color-slate-50: #151f2f;
+  --color-slate-100: #1c2a3c;
+  --color-slate-200: #25344a;
+  --color-slate-300: #32435d;
+  --color-slate-400: #46587a;
+  --color-slate-500: #5d6f8f;
+  --color-slate-600: #7789a8;
+  --color-slate-700: #94a3b8;
+
+  --color-rose-50: #2b1519;
+  --color-rose-400: #fb7185;
+  --color-rose-500: #f43f5e;
+  --color-rose-600: #fda4af;
+
+  --color-amber-50: #2b1f0c;
+  --color-amber-400: #fbbf24;
+  --color-amber-500: #f59e0b;
+  --color-amber-600: #fcd34d;
+
+  --color-emerald-50: #0d241b;
+  --color-emerald-400: #34d399;
+  --color-emerald-500: #10b981;
+  --color-emerald-600: #6ee7b7;
+
+  --color-blue-50: #0e1d33;
+  --color-blue-400: #60a5fa;
+  --color-blue-500: #3b82f6;
+  --color-blue-600: #93c5fd;
+
+  /* 2D PortMap palette (dark) */
+  --map-bg: #0f1826;
+  --map-block: #16253b;
+  --map-block-stroke: #1b2a3e;
+  --map-block-label: #6d7f99;
+  --map-area-label: #5d6c82;
+  --map-node-stroke: #0b1424;
+  --map-node-label: #7789a8;
+  --map-road: #32435d;
+  --map-route: #4a5b75;
+  --map-open: #60a5fa;
+  --map-explored: #4ade80;
+  --map-path-final: #f87171;
+  --map-charge-fill: #0d241b;
+  --map-charge-stroke: #1f5138;
+  --map-charge-text: #34d399;
+  --map-charge-sub: #2f855a;
+  --map-gate-fill: #2b1f0c;
+  --map-gate-stroke: #5c4413;
+  --map-gate-text: #fbbf24;
+  --map-gate-sub: #8a6420;
+  --map-yard-fill: #131b33;
+  --map-yard-stroke: #2a3558;
+  --map-yard-text: #818cf8;
+  --map-yard-sub: #6366f1;
+  --map-node-crane: #64748b;
+  --map-node-block: #475569;
+  --map-waypoint: #3c4d67;
+  --map-congestion-0: #243448;
+  --chart-track: #1c2a3c;
+}
+
+/* A* search visualization: explored edges fade once the search completes */
+.map-explored-edge {
+  transition: opacity 400ms ease;
 }
 
 body {
@@ -54,6 +170,14 @@ body {
   border-color: #d5e2f3;
 }
 
+.dark .card {
+  box-shadow: 0 14px 40px -18px rgb(0 0 0 / 0.55);
+}
+.dark .card-hover:hover {
+  box-shadow: 0 24px 52px -20px rgb(0 0 0 / 0.65);
+  border-color: #2c3f58;
+}
+
 /* Floating chip */
 .chip {
   border: 1px solid var(--color-line);
@@ -61,6 +185,20 @@ body {
   background: rgba(255, 255, 255, 0.85);
   backdrop-filter: blur(8px);
 }
+
+.dark .chip {
+  background: rgba(18, 28, 44, 0.85);
+}
+
+/* Translucent white surfaces (nav bar, HUD, map overlays) */
+.dark .bg-white\/95 { background-color: rgb(18 28 44 / 0.95); }
+.dark .bg-white\/90 { background-color: rgb(18 28 44 / 0.9); }
+.dark .bg-white\/85 { background-color: rgb(18 28 44 / 0.85); }
+.dark .bg-white\/80 { background-color: rgb(18 28 44 / 0.8); }
+.dark .bg-white\/75 { background-color: rgb(18 28 44 / 0.75); }
+.dark .bg-white\/70 { background-color: rgb(18 28 44 / 0.7); }
+.dark .bg-white { background-color: #16202f; }
+.dark .border-white\/70 { border-color: rgb(255 255 255 / 0.12); }
 
 /* Hide scrollbars for horizontal nav */
 .no-scrollbar::-webkit-scrollbar {
@@ -82,4 +220,7 @@ body {
 }
 .soft-scroll::-webkit-scrollbar-track {
   background: transparent;
+}
+.dark .soft-scroll::-webkit-scrollbar-thumb {
+  background: #2c3f58;
 }

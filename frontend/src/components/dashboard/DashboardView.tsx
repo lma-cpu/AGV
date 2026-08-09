@@ -1,59 +1,57 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import {
-  Boxes,
-  AlertTriangle,
-  Activity,
-  HeartPulse,
-  Truck,
-  Bot,
-  Timer,
-  Network,
-} from "lucide-react";
+import { AlertTriangle, Activity, ChevronDown, HeartPulse, Truck } from "lucide-react";
 import { useStore } from "../../stores/useStore";
 import { Card, CardLabel, CardTitle, StatusBadge, ProgressBar, CountUp } from "../ui/ui";
-import { Donut, Gauge, AreaChart, Bars } from "./charts";
+import { Donut, Bars } from "./charts";
 import HeroScene from "./HeroScene";
 import { batteryColor, isChargingOrRouting } from "../../helpers/battery";
+import { activeCount, agvsOnly, cranesOnly, fleetActive } from "../../helpers/fleet";
+import type { LogEvent } from "../../types";
 
 /* ------------------------------------------------------------------ */
-/* Floating info card over the hero                                     */
+/* Floating KPI HUD strip over the hero                                 */
 /* ------------------------------------------------------------------ */
-function HeroCard({
+const KPI_TONES: Record<string, string> = {
+  default: "bg-slate-100 text-slate-500",
+  accent: "bg-accent-soft text-accent-strong",
+  blue: "bg-blue-50 text-blue-600",
+  amber: "bg-amber-50 text-amber-600",
+  red: "bg-rose-50 text-rose-600",
+  green: "bg-emerald-50 text-emerald-600",
+};
+
+function KpiStat({
   label,
+  value,
   icon,
-  children,
+  onClick,
   tone = "default",
-  className = "",
 }: {
   label: string;
+  value: React.ReactNode;
   icon: React.ReactNode;
-  children: React.ReactNode;
+  onClick?: () => void;
   tone?: "default" | "accent" | "blue" | "amber" | "red" | "green";
-  className?: string;
 }) {
-  const tones: Record<string, string> = {
-    default: "bg-slate-50 text-slate-500",
-    accent: "bg-accent-soft text-accent-strong",
-    blue: "bg-blue-50 text-blue-600",
-    amber: "bg-amber-50 text-amber-600",
-    red: "bg-rose-50 text-rose-600",
-    green: "bg-emerald-50 text-emerald-600",
-  };
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 14 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.5, ease: "easeOut" }}
-      className={`card !p-3 pointer-events-auto w-[150px] sm:w-[168px] ${className}`}
+    <button
+      onClick={onClick}
+      className={`flex items-center gap-2 px-2 sm:px-2.5 py-1 rounded-xl transition-colors ${
+        onClick ? "cursor-pointer hover:bg-white/70" : "cursor-default"
+      }`}
     >
-      <div className="flex items-center gap-2">
-        <span className={`p-1.5 rounded-lg ${tones[tone]}`}>{icon}</span>
-        <CardLabel>{label}</CardLabel>
-      </div>
-      <div className="mt-1.5 text-[19px] font-bold text-ink leading-none">{children}</div>
-    </motion.div>
+      <span className={`p-1.5 rounded-lg ${KPI_TONES[tone]}`}>{icon}</span>
+      <span className="text-left">
+        <span className="block text-sm font-bold text-ink leading-none">{value}</span>
+        <span className="block text-[9px] font-mono uppercase tracking-wide text-ink-faint mt-0.5">{label}</span>
+      </span>
+    </button>
   );
+}
+
+function KpiDivider() {
+  return <div className="w-px h-7 bg-slate-200/80 shrink-0" />;
 }
 
 function timeAgo(ts: number): string {
@@ -65,47 +63,90 @@ function timeAgo(ts: number): string {
 }
 
 /* ------------------------------------------------------------------ */
+/* Event Stream grouping                                                */
+/* ------------------------------------------------------------------ */
+interface EventGroup {
+  key: string;
+  events: LogEvent[];
+  agvIds: Set<string>;
+  lastTimestamp: number;
+}
+
+function normalizeKey(msg: string): string {
+  return msg
+    .replace(/AGV-\d+/gi, "AGV-X")
+    .replace(/\b\d+(\.\d+)?%/g, "N%")
+    .replace(/\b\d+\b/g, "N");
+}
+
+function groupEvents(events: LogEvent[], windowS = 60): EventGroup[] {
+  const sorted = [...events].sort((a, b) => a.timestamp - b.timestamp);
+  const groups: EventGroup[] = [];
+  const index = new Map<string, EventGroup>();
+  for (const ev of sorted) {
+    const key = `${ev.type}:${normalizeKey(ev.message)}`;
+    const g = index.get(key);
+    if (g && ev.timestamp - g.lastTimestamp <= windowS) {
+      g.events.push(ev);
+      g.lastTimestamp = ev.timestamp;
+      if (ev.agv_id) g.agvIds.add(ev.agv_id);
+    } else {
+      const ng = { key, events: [ev], agvIds: new Set(ev.agv_id ? [ev.agv_id] : []), lastTimestamp: ev.timestamp };
+      index.set(key, ng);
+      groups.push(ng);
+    }
+  }
+  return groups;
+}
+
+function summarizeGroup(g: EventGroup): { title: string; sub?: string } {
+  const latest = g.events[g.events.length - 1];
+  const agvs = [...g.agvIds];
+  const count = g.events.length;
+  if (latest.type === "low_battery" && agvs.length > 1) {
+    const m = latest.message.match(/below ([\d.]+)%/);
+    const threshold = m ? m[1] : "";
+    return {
+      title: `${agvs.length} AGVs below ${threshold}% battery threshold`,
+      sub: agvs.join(", "),
+    };
+  }
+  if (count > 1) {
+    return { title: latest.message, sub: agvs.length > 1 ? `AGVs: ${agvs.join(", ")}` : `repeated ${count} times` };
+  }
+  return { title: latest.message };
+}
+
+/* ------------------------------------------------------------------ */
 /* Dashboard view                                                      */
 /* ------------------------------------------------------------------ */
 export default function DashboardView() {
   const { graph, fleet, events, tasks, selectedAgvId, selectAgv } = useStore();
 
-  /* Rolling performance history (sampled locally, frontend-only) */
-  const [history, setHistory] = useState<{ speed: number; util: number }[]>([]);
-  const sample = useRef(0);
-  useEffect(() => {
-    const t = setInterval(() => {
-      sample.current += 1;
-      const enRoute = fleet.filter((a) => a.status === "en_route").length;
-      const util = fleet.length ? (enRoute / fleet.length) * 100 : 0;
-      const speed = fleet.length ? fleet.reduce((s, a) => s + a.speed, 0) / fleet.length : 0;
-      setHistory((h) => [...h.slice(-23), { speed: Math.round(speed * 10) / 10, util: Math.round(util * 10) / 10 }]);
-    }, 3000);
-    return () => clearInterval(t);
-  }, [fleet]);
-
   const metrics = useMemo(() => {
-    const active = fleet.filter((a) => a.status === "en_route").length;
-    const charging = fleet.filter((a) => isChargingOrRouting(a) || a.is_charging).length;
-    const idle = fleet.filter((a) => a.status === "idle").length;
-    const maintenance = fleet.filter((a) => a.status === "maintenance").length;
-    const avgBattery = fleet.length ? fleet.reduce((s, a) => s + a.battery, 0) / fleet.length : 0;
-    const minBattery = fleet.length ? Math.min(...fleet.map((a) => a.battery)) : 0;
-    const lowBattery = fleet.filter((a) => a.battery <= 20).length;
+    const fleetAgvs = agvsOnly(fleet);
+    const active = activeCount(fleetAgvs);
+    const charging = fleetAgvs.filter((a) => isChargingOrRouting(a) || a.is_charging).length;
+    const idle = fleetAgvs.filter((a) => a.status === "idle").length;
+    const maintenance = fleetAgvs.filter((a) => a.status === "maintenance").length;
+    const disabled = fleetAgvs.filter((a) => a.status === "disabled").length;
+    const avgBattery = fleetAgvs.length ? fleetAgvs.reduce((s, a) => s + a.battery, 0) / fleetAgvs.length : 0;
+    const minBattery = fleetAgvs.length ? Math.min(...fleetAgvs.map((a) => a.battery)) : 0;
+    const lowBattery = fleetAgvs.filter((a) => a.battery <= 25).length;
     const critical = events.filter((e) => e.severity === "critical").length;
     const warnings = events.filter((e) => e.severity === "warning").length;
     const chargingStations = graph.nodes.filter((n) => n.type === "charging").length;
-    const stationsOccupied = fleet.filter(
+    const stationsOccupied = fleetAgvs.filter(
       (a) => a.charging_state === "charging" && a.charging_station_destination
     ).length;
-    const capacity = graph.nodes.length
-      ? Math.round(((fleet.length + tasks.pending.length + tasks.active.length) / Math.max(graph.nodes.length, 1)) * 100)
-      : 0;
     return {
+      agvCount: fleetAgvs.length,
+      craneCount: cranesOnly(fleet).length,
       active,
       charging,
       idle,
       maintenance,
+      disabled,
       avgBattery,
       minBattery,
       lowBattery,
@@ -113,23 +154,12 @@ export default function DashboardView() {
       warnings,
       chargingStations,
       stationsOccupied,
-      capacity: Math.min(capacity, 100),
     };
-  }, [fleet, events, tasks, graph]);
-
-  const fleetBreakdown = useMemo(
-    () => [
-      { label: "En Route", value: metrics.active, color: "var(--color-accent)" },
-      { label: "Idle", value: metrics.idle, color: "#94a3b8" },
-      { label: "Charging", value: metrics.charging, color: "#34d399" },
-      { label: "Maint.", value: metrics.maintenance, color: "#f43f5e" },
-    ],
-    [metrics]
-  );
+  }, [fleet, events, graph]);
 
   const batteryBreakdown = useMemo(() => {
     const buckets = { high: 0, mid: 0, low: 0 };
-    for (const a of fleet) {
+    for (const a of agvsOnly(fleet)) {
       if (a.battery > 60) buckets.high += 1;
       else if (a.battery > 20) buckets.mid += 1;
       else buckets.low += 1;
@@ -146,63 +176,120 @@ export default function DashboardView() {
     [tasks]
   );
 
-  const aiDecisions = useMemo(() => {
-    const active = tasks.active.length;
-    const pending = tasks.pending.length;
-    const congestion = graph.edges.filter((e) => e.congestion > 60).length;
-    const total = Math.max(graph.edges.length, 1);
-    const bypass = Math.round((congestion / total) * 100);
-    const health = fleet.length
-      ? Math.round((fleet.reduce((s, a) => s + Math.max(0, 100 - (20 - Math.min(a.battery, 20)) * 4), 0) / fleet.length) * 10) / 10
-      : 0;
-    return [
-      { label: "Path Optimizer", value: Math.max(0, Math.min(100, 78 - congestion * 0.4)) },
-      { label: "Congestion AI", value: bypass },
-      { label: "Charge Planner", value: Math.max(0, Math.min(100, 90 - metrics.lowBattery * 6)) },
-      { label: "Task Scheduler", value: active + pending > 0 ? Math.round((active / (active + pending)) * 90 + 8) : 88 },
-      { label: "Fleet Health", value: Math.max(0, Math.min(100, Math.round(health))) },
-    ];
-  }, [graph, fleet, tasks, metrics]);
-
   const alertEvents = useMemo(
-    () => events.filter((e) => e.severity !== "info").sort((a, b) => b.timestamp - a.timestamp).slice(0, 6),
+    () => events.filter((e) => e.severity !== "info").sort((a, b) => b.timestamp - a.timestamp).slice(0, 8),
     [events]
   );
 
   const recentEvents = useMemo(
-    () => events.slice().sort((a, b) => b.timestamp - a.timestamp).slice(0, 7),
+    () => events.slice().sort((a, b) => b.timestamp - a.timestamp).slice(0, 40),
     [events]
   );
 
+  const groupedRecent = useMemo(
+    () => groupEvents(recentEvents).sort((a, b) => b.lastTimestamp - a.lastTimestamp).slice(0, 7),
+    [recentEvents]
+  );
+
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [kpiCollapsed, setKpiCollapsed] = useState(false);
+  const toggleGroup = (key: string) =>
+    setExpanded((s) => {
+      const n = new Set(s);
+      if (n.has(key)) n.delete(key);
+      else n.add(key);
+      return n;
+    });
+
+  const scrollToAlerts = () => {
+    document.getElementById("alerts-panel")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  const routeEfficiency = fleetActive(agvsOnly(fleet)) ? Math.round((metrics.active / metrics.agvCount) * 100) : null;
+  const alertTotal = metrics.critical + metrics.warnings;
+
   return (
-    <div className="w-[min(1240px,100%-2rem)] mx-auto pb-8 flex flex-col gap-4">
+    <div className="pb-8 flex flex-col gap-4">
       {/* ------------------------------- HERO ------------------------------- */}
-      <section className="relative card !p-0 overflow-hidden" style={{ height: "clamp(400px, 60vh, 560px)" }}>
-        <div className="absolute inset-0 bg-gradient-to-b from-sky-50/60 via-transparent to-transparent pointer-events-none" />
+      <section
+        className="relative w-full overflow-hidden"
+        style={{ height: "calc(100vh - 96px)", minHeight: 420 }}
+      >
+        <div className="absolute inset-0 bg-gradient-to-b from-sky-50/60 dark:from-[#0d1a2e]/50 via-transparent to-transparent pointer-events-none" />
         <div className="w-full h-full">
           <HeroScene />
         </div>
 
-        {/* Floating info cards */}
-        <div className="absolute inset-0 pointer-events-none">
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 p-3 sm:p-4">
-            <HeroCard label="Active AGVs" icon={<Truck className="w-3.5 h-3.5" />} tone="accent">
-              <CountUp to={metrics.active} />{" "}
-              <span className="text-[10px] font-mono text-ink-faint">/ {fleet.length}</span>
-            </HeroCard>
-            <HeroCard label="Capacity" icon={<Boxes className="w-3.5 h-3.5" />} tone="blue">
-              <CountUp to={metrics.capacity} suffix="%" />
-            </HeroCard>
-            <HeroCard label="System Alerts" icon={<AlertTriangle className="w-3.5 h-3.5" />} tone={metrics.critical + metrics.warnings > 0 ? "red" : "green"}>
-              <CountUp to={metrics.critical + metrics.warnings} />
-            </HeroCard>
-            <HeroCard label="Route Efficiency" icon={<Activity className="w-3.5 h-3.5" />} tone="blue">
-              <CountUp to={fleet.length ? Math.round((metrics.active / fleet.length) * 100) : 0} suffix="%" />
-            </HeroCard>
-            <HeroCard label="Fleet Health" icon={<HeartPulse className="w-3.5 h-3.5" />} tone={metrics.avgBattery > 50 ? "green" : "amber"}>
-              <CountUp to={Math.round(metrics.avgBattery)} suffix="%" />
-            </HeroCard>
-          </div>
+        {/* Floating KPI HUD strip */}
+        <div className="absolute top-3 sm:top-4 left-1/2 -translate-x-1/2 z-20">
+          <AnimatePresence initial={false}>
+            {!kpiCollapsed ? (
+              <motion.div
+                key="kpi-open"
+                initial={{ opacity: 0, y: -12, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -12, scale: 0.98 }}
+                transition={{ duration: 0.25 }}
+                className="flex items-center gap-0.5 px-1.5 py-1 sm:px-2 rounded-2xl border border-white/70 bg-white/75 shadow-[0_18px_44px_-22px_rgba(15,39,68,0.45)] backdrop-blur-xl"
+              >
+                <KpiStat
+                  label="Active"
+                  value={<><CountUp to={metrics.active} /> <span className="text-[11px] font-mono text-ink-faint">/ {metrics.agvCount}</span></>}
+                  icon={<Truck className="w-3.5 h-3.5" />}
+                  tone="accent"
+                />
+                <KpiDivider />
+                {routeEfficiency !== null && (
+                  <>
+                    <KpiStat
+                      label="Route"
+                      value={<CountUp to={routeEfficiency} suffix="%" />}
+                      icon={<Activity className="w-3.5 h-3.5" />}
+                      tone="blue"
+                    />
+                    <KpiDivider />
+                  </>
+                )}
+                <KpiStat
+                  label="Health"
+                  value={<CountUp to={Math.round(metrics.avgBattery)} suffix="%" />}
+                  icon={<HeartPulse className="w-3.5 h-3.5" />}
+                  tone={metrics.avgBattery > 50 ? "green" : "amber"}
+                />
+                <KpiDivider />
+                <KpiStat
+                  label="Alerts"
+                  value={
+                    <><CountUp to={alertTotal} /> {metrics.critical > 0 && <span className="text-[11px] font-mono text-rose-500">({metrics.critical} crit)</span>}</>
+                  }
+                  icon={<AlertTriangle className="w-3.5 h-3.5" />}
+                  tone={alertTotal > 0 ? "red" : "green"}
+                  onClick={scrollToAlerts}
+                />
+                <button
+                  onClick={() => setKpiCollapsed(true)}
+                  title="Hide KPI bar"
+                  aria-label="Hide KPI bar"
+                  className="ml-0.5 p-1.5 rounded-lg text-ink-faint hover:bg-white/70 hover:text-ink transition-colors"
+                >
+                  <ChevronDown className="w-3.5 h-3.5" />
+                </button>
+              </motion.div>
+            ) : (
+              <motion.button
+                key="kpi-closed"
+                initial={{ opacity: 0, scale: 0.9 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.9 }}
+                onClick={() => setKpiCollapsed(false)}
+                title="Show KPI bar"
+                aria-label="Show KPI bar"
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border border-white/70 bg-white/75 shadow-lg backdrop-blur-xl text-[10px] font-mono text-ink-soft hover:text-ink transition-colors"
+              >
+                <ChevronDown className="w-3.5 h-3.5 rotate-180" /> KPI
+              </motion.button>
+            )}
+          </AnimatePresence>
         </div>
 
         {/* Bottom-left hero chip: live legend */}
@@ -210,64 +297,46 @@ export default function DashboardView() {
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.3 }}
-          className="absolute bottom-3 left-3 sm:left-4 card !p-2 pointer-events-none hidden sm:block"
+          className="absolute bottom-3 left-3 sm:left-4 chip !px-3 !py-2 pointer-events-none hidden sm:block"
         >
           <div className="flex items-center gap-3 text-[10px] font-mono text-ink-soft">
             <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-accent" /> En route</span>
             <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-emerald-400" /> Charging</span>
-            <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-rose-500" /> Maint.</span>
             <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-slate-300" /> Idle</span>
           </div>
         </motion.div>
 
         {/* Bottom-right hero chip: click hint */}
         {selectedAgvId ? (
-          <motion.button
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            onClick={() => selectAgv(null)}
-            className="absolute bottom-3 right-3 sm:right-4 card !py-1.5 !px-3 text-[11px] font-medium text-accent-strong"
-          >
-            Clear selection
-          </motion.button>
+          <div className="absolute bottom-3 left-1/2 -translate-x-1/2">
+            <motion.button
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              onClick={() => selectAgv(null)}
+              className="chip !px-3 !py-1.5 text-[11px] font-medium text-accent-strong"
+            >
+              Clear selection
+            </motion.button>
+          </div>
         ) : (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ delay: 0.6 }}
-            className="absolute bottom-3 right-3 sm:right-4 card !py-1.5 !px-3 text-[10px] font-mono text-ink-faint pointer-events-none hidden lg:block"
-          >
-            Click an AGV for details
-          </motion.div>
+          <div className="absolute bottom-3 left-1/2 -translate-x-1/2 hidden lg:block">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              transition={{ delay: 0.6 }}
+              className="card !py-1.5 !px-3 text-[10px] font-mono text-ink-faint pointer-events-none"
+            >
+              Click an AGV for details
+            </motion.div>
+          </div>
         )}
       </section>
 
       {/* ---------------------------- LOWER GRID ---------------------------- */}
-      <section className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-12 gap-4">
-        {/* Fleet Overview */}
-        <Card className="xl:col-span-3 col-span-2">
-          <div className="flex items-start justify-between">
-            <div>
-              <CardLabel>Fleet Overview</CardLabel>
-              <CardTitle className="mt-1">{fleet.length} AGVs</CardTitle>
-            </div>
-            <StatusBadge label={metrics.active > 0 ? "operational" : "standby"} tone={metrics.active > 0 ? "green" : "neutral"} />
-          </div>
-          <div className="flex items-center justify-center mt-3">
-            <Donut value={metrics.active ? (metrics.active / fleet.length) * 100 : 0} size={118} stroke={12} label={`${metrics.active}`} sub="active" />
-          </div>
-          <div className="mt-3 grid grid-cols-2 gap-1.5">
-            {fleetBreakdown.map((b) => (
-              <div key={b.label} className="flex items-center gap-1.5 text-[10px] font-mono text-ink-soft">
-                <span className="w-1.5 h-1.5 rounded-full" style={{ background: b.color }} />
-                {b.label} <span className="ml-auto font-semibold text-ink">{b.value}</span>
-              </div>
-            ))}
-          </div>
-        </Card>
-
+      <div className="w-[min(1240px,100%-2rem)] mx-auto">
+        <section className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-12 gap-4">
         {/* Task Queue */}
-        <Card className="xl:col-span-3 col-span-2">
+        <Card className="xl:col-span-4 col-span-2">
           <div className="flex items-start justify-between">
             <div>
               <CardLabel>Task Queue</CardLabel>
@@ -293,7 +362,7 @@ export default function DashboardView() {
         </Card>
 
         {/* Battery Status */}
-        <Card className="xl:col-span-3 col-span-2">
+        <Card className="xl:col-span-4 col-span-2">
           <CardLabel>Battery Status</CardLabel>
           <CardTitle className="mt-1">
             <CountUp to={metrics.avgBattery} decimals={1} suffix="%" /> avg
@@ -321,7 +390,7 @@ export default function DashboardView() {
         </Card>
 
         {/* Charging Stations */}
-        <Card className="xl:col-span-3 col-span-2">
+        <Card className="xl:col-span-4 col-span-2">
           <CardLabel>Charging Stations</CardLabel>
           <CardTitle className="mt-1">{metrics.chargingStations} stations</CardTitle>
           <div className="mt-4 flex items-center gap-4">
@@ -344,74 +413,8 @@ export default function DashboardView() {
           </div>
         </Card>
 
-        {/* AI Decisions */}
-        <Card className="xl:col-span-4 col-span-2">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <span className="p-1.5 rounded-lg bg-accent-soft text-accent-strong"><Bot className="w-3.5 h-3.5" /></span>
-              <CardTitle>AI Decisions</CardTitle>
-            </div>
-            <StatusBadge label="live" tone="green" />
-          </div>
-          <div className="mt-4 grid grid-cols-2 gap-3">
-            {aiDecisions.slice(0, 4).map((d) => (
-              <div key={d.label} className="rounded-2xl bg-slate-50/70 border border-line p-3 flex flex-col items-center gap-1.5">
-                <Gauge value={d.value} size={72} stroke={7} label={d.label} />
-              </div>
-            ))}
-          </div>
-        </Card>
-
-        {/* Performance Metrics */}
-        <Card className="xl:col-span-4 col-span-2">
-          <div className="flex items-center justify-between">
-            <div>
-              <CardLabel>Performance</CardLabel>
-              <CardTitle className="mt-1">Avg. Fleet Speed</CardTitle>
-            </div>
-            <span className="flex items-center gap-1 text-[10px] font-mono text-ink-faint"><Timer className="w-3 h-3" /> 3s samples</span>
-          </div>
-          <div className="mt-3">
-            <AreaChart data={history.map((h) => h.speed)} height={92} />
-          </div>
-          <div className="mt-3 grid grid-cols-2 gap-2">
-            <div className="rounded-2xl bg-slate-50/70 border border-line px-3 py-2">
-              <div className="text-[9px] font-mono uppercase tracking-wide text-ink-faint">Utilization</div>
-              <div className="text-base font-bold text-ink mt-0.5">{history.length ? history[history.length - 1].util.toFixed(0) : 0}%</div>
-            </div>
-            <div className="rounded-2xl bg-slate-50/70 border border-line px-3 py-2">
-              <div className="text-[9px] font-mono uppercase tracking-wide text-ink-faint">Avg Speed</div>
-              <div className="text-base font-bold text-ink mt-0.5">{history.length ? history[history.length - 1].speed.toFixed(1) : "—"} m/s</div>
-            </div>
-          </div>
-        </Card>
-
-        {/* Yard Statistics */}
-        <Card className="xl:col-span-4 col-span-2">
-          <div className="flex items-center justify-between">
-            <div>
-              <CardLabel>Yard</CardLabel>
-              <CardTitle className="mt-1">Network Statistics</CardTitle>
-            </div>
-            <Network className="w-4 h-4 text-ink-faint" />
-          </div>
-          <div className="mt-4 space-y-3">
-            <StatRow label="Nodes" value={graph.nodes.length} pct={100} />
-            <StatRow label="Corridors" value={graph.edges.length} pct={(graph.edges.length / 50) * 100} />
-            <StatRow label="Charging Stations" value={metrics.chargingStations} pct={100} />
-            <StatRow label="Quay Cranes" value={graph.nodes.filter((n) => n.type === "crane").length} pct={100} />
-          </div>
-          <div className="mt-3 rounded-2xl bg-navy text-white px-4 py-3 flex items-center justify-between">
-            <div>
-              <div className="text-[9px] font-mono uppercase tracking-wide text-white/60">Current load</div>
-              <div className="text-xl font-bold mt-0.5">{metrics.capacity}%</div>
-            </div>
-            <Boxes className="w-6 h-6 text-white/50" />
-          </div>
-        </Card>
-
         {/* Live Activity */}
-        <Card className="xl:col-span-6 col-span-2" hover={false}>
+        <Card className="xl:col-span-6 col-span-2" hover={false} id="event-stream">
           <div className="flex items-center justify-between">
             <div>
               <CardLabel>Live Activity</CardLabel>
@@ -422,43 +425,84 @@ export default function DashboardView() {
             </span>
           </div>
           <div className="mt-3 space-y-1.5 max-h-[240px] overflow-y-auto soft-scroll pr-1">
-            {recentEvents.length === 0 && (
+            {groupedRecent.length === 0 && (
               <div className="text-[11px] font-mono text-ink-faint py-6 text-center">Waiting for events…</div>
             )}
             <AnimatePresence initial={false}>
-              {recentEvents.map((ev) => (
-                <motion.div
-                  key={ev.id}
-                  initial={{ opacity: 0, x: -8 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{ duration: 0.3 }}
-                  className="flex items-start gap-2.5 rounded-xl border border-line bg-slate-50/50 px-3 py-2"
-                >
-                  <span className="mt-0.5">{severityDot(ev.severity)}</span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="text-[9px] font-mono text-ink-faint">{formatTime(ev.timestamp)}</span>
-                      {ev.agv_id && <span className="text-[9px] font-mono text-accent-strong">{ev.agv_id}</span>}
-                      {ev.severity !== "info" && (
-                        <StatusBadge label={ev.severity} tone={ev.severity === "critical" ? "red" : "amber"} />
+              {groupedRecent.map((g) => {
+                const latest = g.events[g.events.length - 1];
+                const s = summarizeGroup(g);
+                const open = expanded.has(g.key);
+                const multi = g.events.length > 1;
+                return (
+                  <motion.div
+                    key={g.key}
+                    initial={{ opacity: 0, x: -8 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    transition={{ duration: 0.3 }}
+                    className="rounded-xl border border-line bg-slate-50/50"
+                  >
+                    <button
+                      onClick={() => multi && toggleGroup(g.key)}
+                      className={`w-full flex items-start gap-2.5 px-3 py-2 text-left ${multi ? "cursor-pointer" : "cursor-default"}`}
+                    >
+                      <span className="mt-0.5">{severityDot(latest.severity)}</span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="text-[9px] font-mono text-ink-faint">{formatTime(latest.timestamp)}</span>
+                          {latest.agv_id && <span className="text-[9px] font-mono text-accent-strong">{latest.agv_id}</span>}
+                          {latest.severity !== "info" && (
+                            <StatusBadge label={latest.severity} tone={latest.severity === "critical" ? "red" : "amber"} />
+                          )}
+                          {multi && (
+                            <span className="ml-auto text-[9px] font-mono text-ink-faint">
+                              {g.agvIds.size > 1 ? `${g.agvIds.size} AGVs` : `${g.events.length}×`}
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-ink leading-snug">{s.title}</div>
+                        {s.sub && <div className="mt-0.5 text-[10px] font-mono text-ink-faint">{s.sub}</div>}
+                      </div>
+                      {multi && (
+                        <ChevronDown className={`w-3.5 h-3.5 mt-1 shrink-0 text-ink-faint transition-transform ${open ? "rotate-180" : ""}`} />
                       )}
-                    </div>
-                    <div className="mt-0.5 text-[11px] text-ink leading-snug">{ev.message}</div>
-                  </div>
-                </motion.div>
-              ))}
+                    </button>
+                    <AnimatePresence initial={false}>
+                      {open && (
+                        <motion.div
+                          initial={{ height: 0, opacity: 0 }}
+                          animate={{ height: "auto", opacity: 1 }}
+                          exit={{ height: 0, opacity: 0 }}
+                          transition={{ duration: 0.25 }}
+                          className="overflow-hidden"
+                        >
+                          <div className="pl-7 pr-3 pb-2 space-y-1 border-t border-line">
+                            {g.events.map((e) => (
+                              <div key={e.id} className="flex items-start gap-2 text-[10px] font-mono text-ink-soft pt-1.5">
+                                <span className="text-ink-faint shrink-0">{formatTime(e.timestamp)}</span>
+                                {e.agv_id && <span className="text-accent-strong shrink-0">{e.agv_id}</span>}
+                                <span className="leading-snug">{e.message}</span>
+                              </div>
+                            ))}
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </motion.div>
+                );
+              })}
             </AnimatePresence>
           </div>
         </Card>
 
         {/* Alerts */}
-        <Card className="xl:col-span-6 col-span-2" hover={false}>
+        <Card className="xl:col-span-6 col-span-2" hover={false} id="alerts-panel">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <span className="p-1.5 rounded-lg bg-rose-50 text-rose-500"><AlertTriangle className="w-3.5 h-3.5" /></span>
               <CardTitle>Alerts</CardTitle>
             </div>
-            <StatusBadge label={`${metrics.critical + metrics.warnings} open`} tone={metrics.critical + metrics.warnings > 0 ? "red" : "green"} />
+            <StatusBadge label={`${alertTotal} open`} tone={alertTotal > 0 ? "red" : "green"} />
           </div>
           <div className="mt-3 space-y-1.5 max-h-[240px] overflow-y-auto soft-scroll pr-1">
             {alertEvents.length === 0 && (
@@ -481,19 +525,8 @@ export default function DashboardView() {
             ))}
           </div>
         </Card>
-      </section>
-    </div>
-  );
-}
-
-function StatRow({ label, value, pct }: { label: string; value: number; pct: number }) {
-  return (
-    <div>
-      <div className="flex items-center justify-between text-[10px] font-mono">
-        <span className="text-ink-soft">{label}</span>
-        <span className="text-ink font-semibold">{value}</span>
+        </section>
       </div>
-      <ProgressBar value={Math.min(pct, 100)} className="mt-1" barClassName="bg-blue-500" />
     </div>
   );
 }

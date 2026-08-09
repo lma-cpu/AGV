@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { Save, SlidersHorizontal, Cpu } from "lucide-react";
+import { Save, SlidersHorizontal, Cpu, Gauge } from "lucide-react";
 import { Card, CardTitle, PageHeader, StatusBadge } from "../ui/ui";
 
 export default function SettingsView() {
@@ -7,6 +7,7 @@ export default function SettingsView() {
   const [ollamaModel, setOllamaModel] = useState("local-model");
   const [batteryThreshold, setBatteryThreshold] = useState(25);
   const [stuckThreshold, setStuckThreshold] = useState(10);
+  const [simulationSpeed, setSimulationSpeed] = useState(1);
   const [saved, setSaved] = useState(false);
 
   useEffect(() => {
@@ -15,6 +16,7 @@ export default function SettingsView() {
       setOllamaModel(data.ollama_model);
       setBatteryThreshold(data.battery_threshold);
       setStuckThreshold(data.stuck_threshold_s);
+      setSimulationSpeed(data.simulation_speed ?? 1);
     }).catch(() => {});
   }, []);
 
@@ -27,6 +29,7 @@ export default function SettingsView() {
         ollama_model: ollamaModel,
         battery_threshold: batteryThreshold,
         stuck_threshold_s: stuckThreshold,
+        simulation_speed: simulationSpeed,
       }),
     });
     setSaved(true);
@@ -78,6 +81,24 @@ export default function SettingsView() {
               <label className="text-[11px] font-mono text-ink-soft block mb-1">Stuck detection: <span className="text-accent-strong font-semibold">{stuckThreshold}s</span></label>
               <input type="range" min={3} max={30} value={stuckThreshold} onChange={(e) => setStuckThreshold(Number(e.target.value))}
                 className="w-full h-1 accent-[var(--color-accent)]" />
+            </div>
+          </div>
+        </Card>
+
+        <Card>
+          <div className="flex items-center gap-2 mb-4">
+            <span className="p-2 rounded-xl bg-emerald-50 text-emerald-600"><Gauge className="w-4 h-4" /></span>
+            <CardTitle>Simulation Speed</CardTitle>
+          </div>
+          <div className="space-y-3">
+            <div>
+              <label className="text-[11px] font-mono text-ink-soft block mb-1">Simulation speed: <span className="text-accent-strong font-semibold">{simulationSpeed.toFixed(2)}x</span></label>
+              <input type="range" min={0.25} max={5} step={0.25} value={simulationSpeed} onChange={(e) => setSimulationSpeed(Number(e.target.value))}
+                className="w-full h-1 accent-[var(--color-accent)]" />
+              <div className="flex justify-between text-[9px] font-mono text-ink-faint mt-1">
+                <span>0.25x</span><span>1x</span><span>5x</span>
+              </div>
+              <div className="text-[10px] font-mono text-ink-faint mt-2">Faster speeds advance the simulation clock and battery drain more quickly. Path planning accounts for reserved segments at the current speed.</div>
             </div>
           </div>
         </Card>

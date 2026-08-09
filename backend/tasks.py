@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import Enum
-from typing import Optional
+from typing import Callable, Optional
 
 
 class TaskStatus(str, Enum):
@@ -29,7 +29,7 @@ class Task:
     status: TaskStatus = TaskStatus.PENDING
     priority: TaskPriority = TaskPriority.NORMAL
     assigned_agv: Optional[str] = None
-    created_at: float = field(default_factory=time.time)
+    created_at: float = 0.0
     completed_at: Optional[float] = None
 
     def to_dict(self) -> dict:
@@ -46,7 +46,8 @@ class Task:
 
 
 class TaskManager:
-    def __init__(self) -> None:
+    def __init__(self, clock: Callable[[], float] = time.time) -> None:
+        self.clock = clock
         self.tasks: dict[str, Task] = {}
         self._counter = 0
 
@@ -62,6 +63,7 @@ class TaskManager:
             pickup_node=pickup_node,
             dropoff_node=dropoff_node,
             priority=priority,
+            created_at=self.clock(),
         )
         self.tasks[task.id] = task
         return task
@@ -88,7 +90,7 @@ class TaskManager:
         task = self.tasks.get(task_id)
         if task and task.status == TaskStatus.ACTIVE:
             task.status = TaskStatus.COMPLETED
-            task.completed_at = time.time()
+            task.completed_at = self.clock()
             return True
         return False
 
