@@ -56,8 +56,15 @@ function downloadText(filename: string, content: string) {
 
 const nowISO = () => new Date().toISOString().slice(0, 19).replace("T", " ");
 
+function fmtDur(s: number): string {
+  if (!s) return "—";
+  if (s < 60) return `${s.toFixed(0)}s`;
+  if (s < 3600) return `${(s / 60).toFixed(1)}m`;
+  return `${(s / 3600).toFixed(2)}h`;
+}
+
 export default function ReportsView() {
-  const { fleet, events, tasks, graph } = useStore();
+  const { fleet, events, tasks, graph, kpis, simTime } = useStore();
   const [open, setOpen] = useState<ReportKey | null>(null);
   const [exported, setExported] = useState(false);
 
@@ -98,7 +105,7 @@ export default function ReportsView() {
   const taskReport = useMemo<TaskReport>(() => {
     const total = tasks.pending.length + tasks.active.length + tasks.completed.length;
     const completionRate = total ? Math.round((tasks.completed.length / total) * 100) : 0;
-    const now = Date.now() / 1000;
+    const now = simTime;
     const lastHour = tasks.completed.filter((t) => (t.completed_at || 0) > now - 3600).length;
     const lastDay = tasks.completed.filter((t) => (t.completed_at || 0) > now - 86400).length;
     const durations = tasks.completed
@@ -119,7 +126,7 @@ export default function ReportsView() {
       avgMinutes,
       rows,
     };
-  }, [tasks]);
+  }, [tasks, simTime]);
 
   const batteryCsv = useMemo(() => {
     const lines = [
@@ -213,7 +220,7 @@ export default function ReportsView() {
           return (
             <Card key={r.key} className="flex flex-col" hover={false}>
               <div className="flex items-start justify-between gap-3">
-                <span className="p-2.5 rounded-xl bg-accent-soft text-accent-strong">
+                <span className="p-2.5 rounded-xl bg-accent/15 text-accent-strong">
                   <Icon className="w-4 h-4" />
                 </span>
                 <button
@@ -231,15 +238,27 @@ export default function ReportsView() {
                   <>
                     <MiniStat label="Avg battery" value={`${batteryReport.avgBattery.toFixed(1)}%`} />
                     <MiniStat label="Charging / routing" value={`${batteryReport.charging} / ${batteryReport.routing}`} />
+                    {kpis && (
+                      <>
+                        <MiniStat label="Charging sessions" value={`${kpis.charging_sessions}`} />
+                        <MiniStat label="Rescues" value={`${kpis.rescue_count}`} />
+                      </>
+                    )}
                   </>
                 ) : (
                   <>
                     <MiniStat label="Completion rate" value={`${taskReport.completionRate}%`} />
                     <MiniStat label="Completed 24h" value={`${taskReport.lastDay}`} />
+                    {kpis && (
+                      <>
+                        <MiniStat label="Throughput" value={`${kpis.moves_per_hour.toFixed(1)}/hr`} />
+                        <MiniStat label="P95 latency" value={fmtDur(kpis.p95_task_latency_s)} />
+                      </>
+                    )}
                   </>
                 )}
               </div>
-              <div className="mt-3 pt-3 border-t border-line flex items-center justify-between">
+              <div className="mt-3 pt-3 border-t border-line/60 flex items-center justify-between">
                 <span className="text-[9px] font-mono text-ink-faint uppercase tracking-wide">{nowISO()}</span>
                 <button
                   onClick={() => setOpen(isOpen ? null : r.key)}
@@ -265,10 +284,10 @@ export default function ReportsView() {
         </Card>
       )}
 
-      <div className="mt-4 flex items-center justify-between card !p-3">
+      <div className="mt-4 flex items-center justify-between card glass-panel !p-3">
         <div className="flex items-center gap-2 text-xs text-ink-soft">
           <Printer className="w-3.5 h-3.5 text-ink-faint" />
-          Reports are generated from live telemetry.
+          Reports are generated from the live simulation.
         </div>
         <StatusBadge label={`${summary.enRoute} AGVs active`} tone="green" />
       </div>
@@ -278,7 +297,7 @@ export default function ReportsView() {
 
 function MiniStat({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-xl bg-slate-50/70 border border-line px-3 py-2">
+    <div className="rounded-xl bg-slate-500/10 border border-line/60 px-3 py-2">
       <div className="text-[9px] font-mono uppercase tracking-wide text-ink-faint">{label}</div>
       <div className="text-sm font-bold text-ink mt-0.5">{value}</div>
     </div>
@@ -301,12 +320,12 @@ function BatteryDetail({ report }: { report: BatteryReport }) {
         <div className="text-[9px] font-mono text-ink-faint uppercase tracking-wide mb-2">Station utilization — {busyCount}/{report.stations.length} busy</div>
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
           {report.stations.map((s) => (
-            <div key={s.id} className={`rounded-xl border px-3 py-2 ${s.busy ? "border-emerald-200 bg-emerald-50" : "border-line bg-slate-50/60"}`}>
+            <div key={s.id} className={`rounded-xl border px-3 py-2 ${s.busy ? "border-emerald-500/30 bg-emerald-500/10" : "border-line/60 bg-slate-500/10"}`}>
               <div className="flex items-center justify-between text-[10px] font-mono">
                 <span className="text-ink-soft">{s.id}</span>
-                <span className={s.busy ? "text-emerald-600 font-semibold" : "text-ink-faint"}>{s.busy ? "busy" : "free"}</span>
+                <span className={s.busy ? "text-emerald-400 font-semibold" : "text-ink-faint"}>{s.busy ? "busy" : "free"}</span>
               </div>
-              {s.routing > 0 && <div className="text-[9px] font-mono text-amber-600 mt-0.5">{s.routing} routing</div>}
+              {s.routing > 0 && <div className="text-[9px] font-mono text-amber-400 mt-0.5">{s.routing} routing</div>}
             </div>
           ))}
         </div>
@@ -315,7 +334,7 @@ function BatteryDetail({ report }: { report: BatteryReport }) {
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
-            <tr className="bg-slate-50/70 border-b border-line">
+            <tr className="bg-slate-500/10 border-b border-line/60">
               {["ID", "Battery", "Status", "Charging state", "Destination"].map((h) => (
                 <th key={h} className="text-left px-3 py-2 text-[10px] font-mono font-medium text-ink-faint uppercase tracking-wide">{h}</th>
               ))}
@@ -323,7 +342,7 @@ function BatteryDetail({ report }: { report: BatteryReport }) {
           </thead>
           <tbody>
             {report.rows.map((r) => (
-              <tr key={r.id} className="border-b border-line">
+              <tr key={r.id} className="border-b border-line/40">
                 <td className="px-3 py-2 font-mono text-xs text-ink font-medium">{r.id}</td>
                 <td className="px-3 py-2">
                   <div className="flex items-center gap-2 w-32">
@@ -363,7 +382,7 @@ function TaskDetail({ report }: { report: TaskReport }) {
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
-            <tr className="bg-slate-50/70 border-b border-line">
+            <tr className="bg-slate-500/10 border-b border-line/60">
               {["Task", "Route", "Priority", "Status", "AGV", "Created", "Completed", "Duration"].map((h) => (
                 <th key={h} className="text-left px-3 py-2 text-[10px] font-mono font-medium text-ink-faint uppercase tracking-wide">{h}</th>
               ))}
@@ -374,7 +393,7 @@ function TaskDetail({ report }: { report: TaskReport }) {
               <tr><td colSpan={8} className="px-3 py-8 text-center text-xs text-ink-faint font-mono">No tasks yet</td></tr>
             )}
             {report.rows.map((t) => (
-              <tr key={t.id} className="border-b border-line">
+              <tr key={t.id} className="border-b border-line/40">
                 <td className="px-3 py-2 font-mono text-xs text-ink font-medium">{t.id}</td>
                 <td className="px-3 py-2 font-mono text-[11px] text-ink-soft">{t.pickup_node} → {t.dropoff_node}</td>
                 <td className="px-3 py-2 font-mono text-[11px] text-ink-soft">{t.priority}</td>

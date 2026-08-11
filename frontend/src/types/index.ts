@@ -66,7 +66,40 @@ export interface TasksData {
   completed: Task[];
 }
 
-export type ViewType = "dashboard" | "fleet" | "tasks" | "yard" | "analytics" | "reports" | "planner" | "settings";
+export type ViewType = "dashboard" | "fleet" | "tasks" | "yard" | "analytics" | "reports" | "simulation" | "settings";
+
+/* ------------------------------------------------------------------ */
+/* Live simulation state                                               */
+/* ------------------------------------------------------------------ */
+
+export interface LiveKpis {
+  sim_time: number;
+  tasks_created: number;
+  tasks_completed: number;
+  completion_rate: number;
+  moves_per_hour: number;
+  avg_task_latency_s: number;
+  p50_task_latency_s: number;
+  p95_task_latency_s: number;
+  utilization_pct: number;
+  charging_pct: number;
+  downtime_pct: number;
+  disabled_count: number;
+  rescue_count: number;
+  avg_rescue_recovery_s: number;
+  charging_sessions: number;
+  avg_queue_depth: number;
+  fleet_cost: number;
+  energy_cost: number;
+  cost_per_move: number;
+}
+
+export interface SimState {
+  kpis: LiveKpis;
+  sim_time: number;
+  spec: ScenarioSpec | null;
+  speed: number;
+}
 
 /* ------------------------------------------------------------------ */
 /* What-if planner                                                     */

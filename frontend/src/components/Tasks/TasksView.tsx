@@ -16,8 +16,8 @@ const PRIORITY_TONES: Record<string, "neutral" | "blue" | "amber" | "red"> = {
 
 const PRIORITIES = ["low", "normal", "high", "emergency"];
 
-function timeAgo(ts: number): string {
-  const s = Math.max(0, Date.now() / 1000 - ts);
+function timeAgo(ts: number, now: number): string {
+  const s = Math.max(0, now - ts);
   if (s < 5) return "just now";
   if (s < 60) return `${Math.floor(s)}s ago`;
   if (s < 3600) return `${Math.floor(s / 60)}m ago`;
@@ -29,7 +29,7 @@ function formatTime(ts: number): string {
 }
 
 export default function TasksView() {
-  const { tasks, setTasks, graph, fleet } = useStore();
+  const { tasks, setTasks, graph, fleet, simTime } = useStore();
 
   const [pickup, setPickup] = useState("");
   const [dropoff, setDropoff] = useState("");
@@ -160,11 +160,11 @@ export default function TasksView() {
               <select
                 value={pickup}
                 onChange={(e) => setPickup(e.target.value)}
-                className="w-full text-xs font-mono bg-slate-50 border border-line rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-accent/30"
+                className="w-full text-xs font-mono bg-slate-500/10 border border-line/60 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-accent/30 text-ink"
               >
-                <option value="">Select pickup…</option>
+                <option value="" className="bg-navy text-ink">Select pickup…</option>
                 {nodeOptions.map((n) => (
-                  <option key={n.id} value={n.id}>{n.id} · {n.type}</option>
+                  <option key={n.id} value={n.id} className="bg-navy text-ink">{n.id} · {n.type}</option>
                 ))}
               </select>
             </Field>
@@ -173,11 +173,11 @@ export default function TasksView() {
               <select
                 value={dropoff}
                 onChange={(e) => setDropoff(e.target.value)}
-                className="w-full text-xs font-mono bg-slate-50 border border-line rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-accent/30"
+                className="w-full text-xs font-mono bg-slate-500/10 border border-line/60 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-accent/30 text-ink"
               >
-                <option value="">Select dropoff…</option>
+                <option value="" className="bg-navy text-ink">Select dropoff…</option>
                 {nodeOptions.map((n) => (
-                  <option key={n.id} value={n.id}>{n.id} · {n.type}</option>
+                  <option key={n.id} value={n.id} className="bg-navy text-ink">{n.id} · {n.type}</option>
                 ))}
               </select>
             </Field>
@@ -186,10 +186,10 @@ export default function TasksView() {
               <select
                 value={priority}
                 onChange={(e) => setPriority(e.target.value)}
-                className="w-full text-xs font-mono bg-slate-50 border border-line rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-accent/30"
+                className="w-full text-xs font-mono bg-slate-500/10 border border-line/60 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-accent/30 text-ink"
               >
                 {PRIORITIES.map((p) => (
-                  <option key={p} value={p}>{p}</option>
+                  <option key={p} value={p} className="bg-navy text-ink">{p}</option>
                 ))}
               </select>
             </Field>
@@ -198,11 +198,11 @@ export default function TasksView() {
               <select
                 value={formAgvId}
                 onChange={(e) => setFormAgvId(e.target.value)}
-                className="w-full text-xs font-mono bg-slate-50 border border-line rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-accent/30"
+                className="w-full text-xs font-mono bg-slate-500/10 border border-line/60 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-accent/30 text-ink"
               >
-                <option value="">Auto-assign to best available</option>
+                <option value="" className="bg-navy text-ink">Auto-assign to best available</option>
                 {assignableAgvs.map((a) => (
-                  <option key={a.id} value={a.id}>{a.id} · {a.battery.toFixed(0)}%</option>
+                  <option key={a.id} value={a.id} className="bg-navy text-ink">{a.id} · {a.battery.toFixed(0)}%</option>
                 ))}
               </select>
             </Field>
@@ -231,7 +231,7 @@ export default function TasksView() {
 
           <div className="mt-4 space-y-2">
             {sortedPending.length === 0 && (
-              <div className="rounded-2xl border border-dashed border-line px-3 py-8 text-center text-[11px] font-mono text-ink-faint">
+              <div className="rounded-2xl border border-dashed border-line/60 px-3 py-8 text-center text-[11px] font-mono text-ink-faint">
                 No pending tasks — create one above
               </div>
             )}
@@ -242,6 +242,7 @@ export default function TasksView() {
                 agvs={assignableAgvs}
                 expanded={assignTaskId === t.id}
                 selectedAgv={assignAgv}
+                now={simTime}
                 onToggle={() => {
                   setAssignTaskId(assignTaskId === t.id ? null : t.id);
                   setAssignAgv("");
@@ -262,12 +263,12 @@ export default function TasksView() {
           <CardTitle className="mt-1">Active Tasks</CardTitle>
           <div className="mt-4 space-y-2">
             {tasks.active.length === 0 && (
-              <div className="rounded-2xl border border-dashed border-line px-3 py-8 text-center text-[11px] font-mono text-ink-faint">
+              <div className="rounded-2xl border border-dashed border-line/60 px-3 py-8 text-center text-[11px] font-mono text-ink-faint">
                 No active tasks
               </div>
             )}
             {tasks.active.map((t) => (
-              <TaskRow key={t.id} task={t} agv={fleet.find((a) => a.id === t.assigned_agv)} />
+              <TaskRow key={t.id} task={t} agv={fleet.find((a) => a.id === t.assigned_agv)} now={simTime} />
             ))}
           </div>
         </Card>
@@ -278,12 +279,12 @@ export default function TasksView() {
           <CardTitle className="mt-1">Recent Completions</CardTitle>
           <div className="mt-4 space-y-2">
             {recentCompleted.length === 0 && (
-              <div className="rounded-2xl border border-dashed border-line px-3 py-8 text-center text-[11px] font-mono text-ink-faint">
+              <div className="rounded-2xl border border-dashed border-line/60 px-3 py-8 text-center text-[11px] font-mono text-ink-faint">
                 No completed tasks yet
               </div>
             )}
             {recentCompleted.map((t) => (
-              <CompletedRow key={t.id} task={t} />
+              <CompletedRow key={t.id} task={t} now={simTime} />
             ))}
           </div>
         </Card>
@@ -294,10 +295,10 @@ export default function TasksView() {
 
 function Kpi({ icon, label, value, tone }: { icon: React.ReactNode; label: string; value: number; tone: string }) {
   const tones: Record<string, string> = {
-    accent: "bg-accent-soft text-accent-strong",
-    blue: "bg-blue-50 text-blue-600",
-    green: "bg-emerald-50 text-emerald-600",
-    neutral: "bg-slate-50 text-slate-500",
+    accent: "bg-accent/15 text-accent-strong",
+    blue: "bg-blue-500/15 text-blue-400",
+    green: "bg-emerald-500/15 text-emerald-400",
+    neutral: "bg-slate-500/15 text-slate-400",
   };
   return (
     <Card>
@@ -324,9 +325,9 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 function Route({ t }: { t: Task }) {
   return (
     <div className="flex items-center gap-1.5 text-[11px] font-mono text-ink">
-      <span className="px-1.5 py-0.5 rounded-md bg-white border border-line text-ink-soft">{t.pickup_node}</span>
+      <span className="px-1.5 py-0.5 rounded-md bg-slate-500/15 border border-line/40 text-ink-soft">{t.pickup_node}</span>
       <ArrowRight className="w-3 h-3 text-ink-faint shrink-0" />
-      <span className="px-1.5 py-0.5 rounded-md bg-white border border-line text-ink-soft">{t.dropoff_node}</span>
+      <span className="px-1.5 py-0.5 rounded-md bg-slate-500/15 border border-line/40 text-ink-soft">{t.dropoff_node}</span>
     </div>
   );
 }
@@ -336,6 +337,7 @@ function PendingRow({
   agvs,
   expanded,
   selectedAgv,
+  now,
   onToggle,
   onSelectAgv,
   onAssign,
@@ -344,16 +346,17 @@ function PendingRow({
   agvs: { id: string; battery: number }[];
   expanded: boolean;
   selectedAgv: string;
+  now: number;
   onToggle: () => void;
   onSelectAgv: (id: string) => void;
   onAssign: () => void;
 }) {
   return (
-    <div className="rounded-2xl border border-line bg-slate-50/50 p-3">
+    <div className="rounded-2xl border border-line/60 bg-slate-500/10 p-3">
       <div className="flex items-center gap-2">
         <span className="text-[10px] font-mono text-accent-strong font-semibold">{task.id}</span>
         <StatusBadge label={task.priority} tone={PRIORITY_TONES[task.priority] || "neutral"} />
-        <span className="ml-auto text-[9px] font-mono text-ink-faint">{timeAgo(task.created_at)}</span>
+        <span className="ml-auto text-[9px] font-mono text-ink-faint">{timeAgo(task.created_at, now)}</span>
       </div>
       <div className="mt-1.5">
         <Route t={task} />
@@ -364,11 +367,11 @@ function PendingRow({
             <select
               value={selectedAgv || agvs[0]?.id || ""}
               onChange={(e) => onSelectAgv(e.target.value)}
-              className="flex-1 text-xs font-mono bg-white border border-line rounded-lg px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-accent/30"
+              className="flex-1 text-xs font-mono bg-slate-500/10 border border-line/60 rounded-lg px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-accent/30 text-ink"
             >
-              {agvs.length === 0 && <option value="">No AGVs idle</option>}
+              {agvs.length === 0 && <option value="" className="bg-navy text-ink">No AGVs idle</option>}
               {agvs.map((a) => (
-                <option key={a.id} value={a.id}>{a.id} · {a.battery.toFixed(0)}%</option>
+                <option key={a.id} value={a.id} className="bg-navy text-ink">{a.id} · {a.battery.toFixed(0)}%</option>
               ))}
             </select>
             <button
@@ -380,7 +383,7 @@ function PendingRow({
             </button>
             <button
               onClick={onToggle}
-              className="px-2 py-1.5 rounded-lg text-[11px] font-mono text-ink-faint hover:bg-white border border-line"
+              className="px-2 py-1.5 rounded-lg text-[11px] font-mono text-ink-faint hover:bg-white/10 border border-line/60"
             >
               Cancel
             </button>
@@ -398,13 +401,13 @@ function PendingRow({
   );
 }
 
-function TaskRow({ task, agv }: { task: Task; agv?: { id: string; status: string; battery: number } }) {
+function TaskRow({ task, agv, now }: { task: Task; agv?: { id: string; status: string; battery: number }; now: number }) {
   return (
-    <div className="rounded-2xl border border-line bg-slate-50/50 p-3">
+    <div className="rounded-2xl border border-line/60 bg-slate-500/10 p-3">
       <div className="flex items-center gap-2">
-        <span className="text-[10px] font-mono text-blue-600 font-semibold">{task.id}</span>
+        <span className="text-[10px] font-mono text-blue-400 font-semibold">{task.id}</span>
         <StatusBadge label={task.priority} tone={PRIORITY_TONES[task.priority] || "neutral"} />
-        <span className="ml-auto text-[9px] font-mono text-ink-faint">{timeAgo(task.created_at)}</span>
+        <span className="ml-auto text-[9px] font-mono text-ink-faint">{timeAgo(task.created_at, now)}</span>
       </div>
       <div className="mt-1.5 flex flex-wrap items-center gap-2">
         <Route t={task} />
@@ -421,18 +424,18 @@ function TaskRow({ task, agv }: { task: Task; agv?: { id: string; status: string
   );
 }
 
-function CompletedRow({ task }: { task: Task }) {
+function CompletedRow({ task, now }: { task: Task; now: number }) {
   return (
-    <div className="rounded-2xl border border-line bg-emerald-50/40 p-3">
+    <div className="rounded-2xl border border-emerald-500/20 bg-emerald-500/10 p-3">
       <div className="flex items-center gap-2">
-        <span className="text-[10px] font-mono text-emerald-600 font-semibold">{task.id}</span>
+        <span className="text-[10px] font-mono text-emerald-400 font-semibold">{task.id}</span>
         {task.assigned_agv && <span className="text-[10px] font-mono text-ink-soft">{task.assigned_agv}</span>}
         <span className="ml-auto text-[9px] font-mono text-ink-faint">
-          {task.completed_at ? `${formatTime(task.completed_at)} · ${timeAgo(task.completed_at)}` : "—"}
+          {task.completed_at ? `${formatTime(task.completed_at)} · ${timeAgo(task.completed_at, now)}` : "—"}
         </span>
       </div>
       <div className="mt-1.5 flex items-center gap-1.5">
-        <MapPin className="w-3 h-3 text-emerald-500 shrink-0" />
+        <MapPin className="w-3 h-3 text-emerald-400 shrink-0" />
         <Route t={task} />
       </div>
     </div>

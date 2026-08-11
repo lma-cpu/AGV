@@ -175,6 +175,19 @@ class FleetManager:
             reservation_margin_s=self.reservation_margin_s,
         )
 
+    def _snap_to_current_node(self, agv: AGV) -> None:
+        """Align live x,y with the node-based model.
+
+        When a path is replaced while the AGV is mid-edge (low-battery charge
+        reroute, manual replan), current_node is the last node reached but x,y
+        can still be between nodes. Leaving x,y where it is makes the movement
+        step cut across the yard off-road; snapping keeps the AGV on the road.
+        """
+        node = self.graph.nodes.get(agv.current_node)
+        if node is not None:
+            agv.x = node.x
+            agv.y = node.y
+
     def plan_path(self, agv_id: str, start_node: str, end_node: str) -> Optional[SearchResult]:
         agv = self.agvs.get(agv_id)
         if agv is None:
@@ -209,6 +222,7 @@ class FleetManager:
         agv._stalled_since = None
         agv.path = full_path
         agv.path_index = 0
+        self._snap_to_current_node(agv)
         agv.destination = dropoff_node
         agv.charge_target = ""
         self._reserve_path(agv_id, full_path)
@@ -287,6 +301,7 @@ class FleetManager:
         if best_result is None:
             return None
 
+        self._snap_to_current_node(agv)
         agv.path = best_result.path
         agv.path_index = 0
         agv.destination = best_station
@@ -303,6 +318,7 @@ class FleetManager:
         self.update_congestion()
         result = self._search(agv.current_node, agv.destination, agv_id, agv.speed)
         if result and result.path:
+            self._snap_to_current_node(agv)
             agv.path = result.path
             agv.path_index = 0
             self._reserve_path(agv_id, result.path)

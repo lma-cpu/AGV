@@ -6,7 +6,7 @@ import DashboardView from "./components/dashboard/DashboardView";
 import YardView from "./components/Yard/YardView";
 import AnalyticsView from "./components/Analytics/AnalyticsView";
 import ReportsView from "./components/Reports/ReportsView";
-import PlannerView from "./components/Planner/PlannerView";
+import SimulationView from "./components/Simulation/SimulationView";
 import FleetView from "./components/Fleet/FleetView";
 import TasksView from "./components/Tasks/TasksView";
 import SettingsView from "./components/Settings/SettingsView";
@@ -30,7 +30,7 @@ function App() {
         {view === "yard" && <YardView />}
         {view === "analytics" && <AnalyticsView />}
         {view === "reports" && <ReportsView />}
-        {view === "planner" && <PlannerView />}
+        {view === "simulation" && <SimulationView />}
         {view === "settings" && <SettingsView />}
       </main>
       <AIChat />

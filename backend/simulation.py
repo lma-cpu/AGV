@@ -13,7 +13,7 @@ flow through an injected clock and any randomness through a seeded RNG.
 from __future__ import annotations
 
 import random
-import time
+import statistics
 import uuid
 from dataclasses import dataclass, field
 from typing import Callable, Optional
@@ -49,6 +49,11 @@ class SimConfig:
     task_count: int = 12
     stall_detect_s: float = 300.0
     seed: Optional[int] = None
+    # Cost / KPI knobs (mirrors the what-if planner's ScenarioSpec)
+    agv_cost_per_hour: float = 25.0
+    energy_cost_per_battery_pct: float = 0.05
+    # Rolling KPI sample cadence (sim-seconds between samples)
+    kpi_sample_interval_s: float = 5.0
 
 
 class Simulation:
@@ -75,12 +80,10 @@ class Simulation:
             reservation_margin_s=cfg.reservation_margin_s,
         )
 
-        # Seeded runs use the sim clock so results are reproducible; the live
-        # app keeps wall-clock timestamps.
-        if cfg.seed is not None:
-            self._clock: Callable[[], float] = lambda: self.fleet.sim_time
-        else:
-            self._clock = time.time
+        # All timestamps flow through the injected sim clock, so the live app
+        # and seeded runs share one reproducible timebase (event log, tasks and
+        # KPI latencies all read as sim-seconds since the run started).
+        self._clock: Callable[[], float] = lambda: self.fleet.sim_time
 
         self.task_mgr = TaskManager(clock=self._clock)
         self.anomaly_detector = AnomalyDetector(clock=self._clock)
@@ -99,6 +102,13 @@ class Simulation:
         self._rescue_recoveries: list[float] = []
         self._disabled_count = 0
         self._charging_sessions = 0
+
+        # Rolling fleet-state samples for utilization / queue KPIs
+        self._kpi_samples: list[dict] = []
+        self._next_kpi_sample_t = 0.0
+        self.kpi_sample_interval_s = cfg.kpi_sample_interval_s
+        self.agv_cost_per_hour = cfg.agv_cost_per_hour
+        self.energy_cost_per_battery_pct = cfg.energy_cost_per_battery_pct
 
         if self.task_mode == "list":
             self._create_tasks(cfg.task_list)
@@ -239,6 +249,101 @@ class Simulation:
         self._create_tasks(pairs)
         self.auto_assign_pending_tasks()
 
+    def start(self) -> None:
+        """Seed the run according to the configured task mode.
+
+        Called once on boot and again after every scenario reconfiguration so
+        the whole app restarts from the new configuration. Idempotent — list
+        tasks are already created in __init__, so this only seeds when empty.
+        """
+        if len(self.task_mgr.tasks) > 0:
+            return
+        if self.task_mode == "list":
+            self._create_tasks(self.config.task_list)
+            self.auto_assign_pending_tasks()
+        elif self.task_mode == "arrival":
+            pass  # arrival generation kicks in on the first tick
+        else:
+            self.seed_initial_tasks()
+
+    # ------------------------------------------------------------------
+    # Live KPI sampling (same language as the what-if planner)
+    # ------------------------------------------------------------------
+    def _sample_kpi(self) -> None:
+        agvs = [a for a in self.fleet.get_all_agvs() if not a.is_crane]
+        total = len(agvs) or 1
+        en_route = sum(1 for a in agvs if a.status == AGVStatus.EN_ROUTE)
+        charging = sum(1 for a in agvs if a.status == AGVStatus.CHARGING)
+        disabled = sum(1 for a in agvs if a.status == AGVStatus.DISABLED)
+        idle = sum(1 for a in agvs if a.status == AGVStatus.IDLE)
+        avg_battery = sum(a.battery for a in agvs) / total
+        usage: dict[str, int] = {}
+        for a in agvs:
+            if a.status == AGVStatus.EN_ROUTE and a.path:
+                for n in a.path[max(0, a.path_index):]:
+                    usage[n] = usage.get(n, 0) + 1
+        self._kpi_samples.append({
+            "t": round(self.sim_time, 1),
+            "en_route": en_route,
+            "charging": charging,
+            "disabled": disabled,
+            "idle": idle,
+            "avg_battery": round(avg_battery, 1),
+            "max_queue": max(usage.values(), default=0),
+        })
+        if len(self._kpi_samples) > 7200:
+            self._kpi_samples.pop(0)
+
+    def kpis(self) -> dict:
+        """Accumulated KPIs for the live simulation, mirroring `_compute_kpis`.
+
+        These are the same metrics the what-if planner aggregates per seed, so
+        every view (dashboard, analytics, reports) reports the scenario in the
+        same vocabulary.
+        """
+        completed = self.task_mgr.completed_tasks()
+        total_created = len(self.task_mgr.tasks)
+        completion_rate = (len(completed) / total_created) if total_created else 0.0
+
+        sim_hours = max(self.sim_time / 3600.0, 1e-9)
+        moves_per_hour = len(completed) / sim_hours
+
+        latencies = sorted(t.completed_at - t.created_at for t in completed if t.completed_at is not None)
+
+        samples = self._kpi_samples
+        total_agvs = max(len([a for a in self.fleet.agvs.values() if not a.is_crane]), 1)
+        en_route_frac = sum(s["en_route"] for s in samples) / (len(samples) * total_agvs) if samples else 0.0
+        charging_frac = sum(s["charging"] for s in samples) / (len(samples) * total_agvs) if samples else 0.0
+        disabled_frac = sum(s["disabled"] for s in samples) / (len(samples) * total_agvs) if samples else 0.0
+        avg_queue = sum(s["max_queue"] for s in samples) / len(samples) if samples else 0.0
+
+        agv_hours = total_agvs * sim_hours
+        fleet_cost = agv_hours * self.agv_cost_per_hour
+        energy_cost = self.fleet.total_energy_drain * self.energy_cost_per_battery_pct
+        total_cost = fleet_cost + energy_cost
+
+        return {
+            "sim_time": round(self.sim_time, 1),
+            "tasks_created": total_created,
+            "tasks_completed": len(completed),
+            "completion_rate": round(completion_rate * 100, 1),
+            "moves_per_hour": round(moves_per_hour, 2),
+            "avg_task_latency_s": round(statistics.mean(latencies), 1) if latencies else 0.0,
+            "p50_task_latency_s": round(statistics.median(latencies), 1) if latencies else 0.0,
+            "p95_task_latency_s": round(latencies[min(len(latencies) - 1, int(round(0.95 * (len(latencies) - 1))))], 1) if latencies else 0.0,
+            "utilization_pct": round(en_route_frac * 100, 1),
+            "charging_pct": round(charging_frac * 100, 1),
+            "downtime_pct": round(disabled_frac * 100, 1),
+            "disabled_count": self._disabled_count,
+            "rescue_count": len(self._rescue_recoveries),
+            "avg_rescue_recovery_s": round(statistics.mean(self._rescue_recoveries), 1) if self._rescue_recoveries else 0.0,
+            "charging_sessions": self._charging_sessions,
+            "avg_queue_depth": round(avg_queue, 2),
+            "fleet_cost": round(fleet_cost, 2),
+            "energy_cost": round(energy_cost, 2),
+            "cost_per_move": round(total_cost / max(len(completed), 1), 2),
+        }
+
     # ------------------------------------------------------------------
     # Simulation step
     # ------------------------------------------------------------------
@@ -267,6 +372,10 @@ class Simulation:
 
         self._tick_count += 1
         self._maybe_generate_tasks()
+
+        if self.sim_time >= self._next_kpi_sample_t:
+            self._next_kpi_sample_t = self.sim_time + self.kpi_sample_interval_s
+            self._sample_kpi()
 
         # Task completion + auto-assignment
         if self._tick_count % 20 == 0:

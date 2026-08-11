@@ -113,6 +113,37 @@ def _to_pairs(spec: ScenarioSpec, key: str) -> list[tuple[str, str]]:
     return [(a, b) for a, b in getattr(spec, key)]
 
 
+def spec_to_config(spec: ScenarioSpec) -> SimConfig:
+    """Map a what-if spec onto an engine `SimConfig`.
+
+    Shared by the headless runner and the live-simulation reconfiguration, so a
+    scenario applied to the live app runs on exactly the same knobs the planner
+    would use.
+    """
+    return SimConfig(
+        fleet_size=spec.fleet_size,
+        crane_count=spec.crane_count,
+        battery_threshold=spec.battery_threshold,
+        charge_rate=spec.charge_rate,
+        battery_drain_rate=spec.battery_drain_rate,
+        agv_speed=spec.agv_speed,
+        search_algorithm=spec.algorithm,
+        enabled_charging_stations=spec.charging_stations,
+        reservation_margin_s=spec.reservation_margin_s,
+        congestion_sensitivity=spec.congestion_sensitivity,
+        closed_edges=_to_pairs(spec, "closed_edges"),
+        assignment_policy=spec.assignment_policy,
+        task_mode=spec.task_mode,
+        task_list=_to_pairs(spec, "task_list"),
+        task_arrival_rate=spec.task_arrival_rate,
+        task_count=spec.task_count,
+        stall_detect_s=spec.stall_detect_s,
+        agv_cost_per_hour=spec.agv_cost_per_hour,
+        energy_cost_per_battery_pct=spec.energy_cost_per_battery_pct,
+        kpi_sample_interval_s=5.0,
+    )
+
+
 @dataclass
 class RunResult:
     seed: int
@@ -278,26 +309,8 @@ def prune_recording(recording_id: str) -> None:
 
 
 def run_single(spec: ScenarioSpec, seed: int, dt: float = 0.1, record: bool = False, record_interval_s: float = 0.5) -> RunResult:
-    cfg = SimConfig(
-        fleet_size=spec.fleet_size,
-        crane_count=spec.crane_count,
-        battery_threshold=spec.battery_threshold,
-        charge_rate=spec.charge_rate,
-        battery_drain_rate=spec.battery_drain_rate,
-        agv_speed=spec.agv_speed,
-        search_algorithm=spec.algorithm,
-        enabled_charging_stations=spec.charging_stations,
-        reservation_margin_s=spec.reservation_margin_s,
-        congestion_sensitivity=spec.congestion_sensitivity,
-        closed_edges=_to_pairs(spec, "closed_edges"),
-        assignment_policy=spec.assignment_policy,
-        task_mode=spec.task_mode,
-        task_list=_to_pairs(spec, "task_list"),
-        task_arrival_rate=spec.task_arrival_rate,
-        task_count=spec.task_count,
-        stall_detect_s=spec.stall_detect_s,
-        seed=seed,
-    )
+    cfg = spec_to_config(spec)
+    cfg.seed = seed
     sim = Simulation(cfg)
 
     t0 = time.perf_counter()

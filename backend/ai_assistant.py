@@ -1,8 +1,9 @@
-"""AI Overseer Assistant — local OpenAI-compatible model integration for chat."""
+"""AI Overseer Assistant — OpenRouter API integration for chat."""
 
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 from typing import Optional
 
@@ -132,34 +133,27 @@ def parse_plan_intent(message: str) -> Optional[dict]:
 
 
 class AIAssistant:
-    def __init__(self, ollama_url: str = "http://172.20.10.215:1234/v1/", model: str = "qwen/qwen2.5-coder-14b") -> None:
-        self.ollama_url = ollama_url.rstrip("/")
+    def __init__(
+        self,
+        base_url: str = "https://openrouter.ai/api/v1",
+        model: str = "deepseek/deepseek-chat",
+    ) -> None:
+        self.api_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+        self.base_url = base_url.rstrip("/")
         self.model = model
         self.chat_history: list[dict] = []
         self.planner = None  # ScenarioPlanner; set by the app when available
 
-    def _is_openai_compatible(self) -> bool:
-        url = self.ollama_url.strip().lower()
-        return "/v1" in url or "/chat/completions" in url or "/openai" in url
-
     def _get_chat_endpoint(self) -> str:
-        base_url = self.ollama_url.strip().rstrip("/")
-        if not base_url:
-            return ""
-        lower = base_url.lower()
-        if "/chat/completions" in lower or "/api/chat" in lower:
-            return base_url
-        if "/v1" in lower:
-            return f"{base_url}/chat/completions"
-        return f"{base_url}/api/chat"
+        return f"{self.base_url}/chat/completions"
 
     def _get_provider_name(self) -> str:
-        return "LM Studio" if self._is_openai_compatible() else "Ollama"
+        return "OpenRouter"
 
     def _get_request_headers(self) -> dict:
         headers = {"Content-Type": "application/json"}
-        if self._is_openai_compatible():
-            headers["Authorization"] = "Bearer lm-studio"
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
         return headers
 
     def _extract_reply(self, body: dict) -> str:
@@ -200,15 +194,16 @@ class AIAssistant:
         return "\n".join(lines)
 
     async def health(self) -> bool:
-        """Cheap reachability check against the local provider."""
-        if not self.ollama_url:
+        """Cheap reachability check against OpenRouter API."""
+        if not self.base_url:
             return False
-        base = self.ollama_url.strip().rstrip("/")
-        probe = "/v1/models" if self._is_openai_compatible() else "/api/tags"
         try:
-            async with httpx.AsyncClient(timeout=3.0) as client:
-                resp = await client.get(f"{base}{probe}", headers=self._get_request_headers())
-                return resp.status_code < 500
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                resp = await client.get(
+                    f"{self.base_url}/models",
+                    headers=self._get_request_headers(),
+                )
+                return resp.status_code == 200
         except Exception:
             return False
 
@@ -304,19 +299,16 @@ class AIAssistant:
                     self.chat_history.append({"role": "user", "content": message})
                     self.chat_history.append({"role": "assistant", "content": reply})
                     return reply
+                raw_text = resp.text[:500]
                 err_detail = self._extract_reply(body)
-                return f"{self._get_provider_name()} API error ({resp.status_code}): {err_detail}"
+                if not err_detail or err_detail == "No response from model.":
+                    err_detail = raw_text or f"HTTP {resp.status_code}"
+                return f"{self._get_provider_name()} error ({resp.status_code}): {err_detail}"
         except httpx.ConnectError:
-            provider_name = self._get_provider_name()
-            if provider_name == "LM Studio":
-                return "LM Studio is not reachable. Confirm the local server is running and the endpoint URL is correct."
-            return "Ollama is not running. Start it with `ollama serve` and ensure the model is pulled."
+            return "OpenRouter is not reachable. Confirm your API key and network connection."
         except httpx.TimeoutException:
-            provider_name = self._get_provider_name()
-            if provider_name == "LM Studio":
-                return "LM Studio request timed out after 180s — the model may be too large or overloaded."
-            return "Ollama request timed out after 180s — the model may be too large or overloaded."
+            return "OpenRouter request timed out after 180s — check your network or try a smaller request."
         except httpx.HTTPStatusError as e:
-            return f"{self._get_provider_name()} HTTP error: {e.response.status_code} - {e.response.text[:200]}"
+            return f"OpenRouter HTTP error: {e.response.status_code} - {e.response.text[:200]}"
         except Exception as e:
             return f"AI assistant error: {type(e).__name__}: {e}"

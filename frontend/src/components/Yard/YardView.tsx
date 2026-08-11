@@ -37,7 +37,7 @@ export default function YardView() {
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
         <Card>
           <div className="flex items-center gap-3">
-            <span className="p-2 rounded-xl bg-accent-soft text-accent-strong"><Navigation className="w-4 h-4" /></span>
+            <span className="p-2 rounded-xl bg-accent/15 text-accent-strong"><Navigation className="w-4 h-4" /></span>
             <div>
               <CardLabel>AGVs Moving</CardLabel>
               <CardTitle className="mt-0.5">{stats.enRoute}</CardTitle>
@@ -46,7 +46,7 @@ export default function YardView() {
         </Card>
         <Card>
           <div className="flex items-center gap-3">
-            <span className="p-2 rounded-xl bg-emerald-50 text-emerald-600"><Zap className="w-4 h-4" /></span>
+            <span className="p-2 rounded-xl bg-emerald-500/15 text-emerald-400"><Zap className="w-4 h-4" /></span>
             <div>
               <CardLabel>Charging</CardLabel>
               <CardTitle className="mt-0.5">{stats.charging}</CardTitle>
@@ -55,7 +55,7 @@ export default function YardView() {
         </Card>
         <Card>
           <div className="flex items-center gap-3">
-            <span className="p-2 rounded-xl bg-amber-50 text-amber-600"><GaugeIcon className="w-4 h-4" /></span>
+            <span className="p-2 rounded-xl bg-amber-500/15 text-amber-400"><GaugeIcon className="w-4 h-4" /></span>
             <div>
               <CardLabel>Congested Lanes</CardLabel>
               <CardTitle className="mt-0.5">{stats.congested}</CardTitle>
@@ -64,7 +64,7 @@ export default function YardView() {
         </Card>
         <Card>
           <div className="flex items-center gap-3">
-            <span className="p-2 rounded-xl bg-blue-50 text-blue-600"><Boxes className="w-4 h-4" /></span>
+            <span className="p-2 rounded-xl bg-blue-500/15 text-blue-400"><Boxes className="w-4 h-4" /></span>
             <div>
               <CardLabel>Stations Busy</CardLabel>
               <CardTitle className="mt-0.5">{stats.occupied}/{stats.stations}</CardTitle>

@@ -9,7 +9,7 @@ import {
   Route,
   BarChart3,
   FileText,
-  FlaskConical,
+  Gauge,
   Search,
   Bell,
   Settings,
@@ -26,7 +26,7 @@ const NAV: { label: string; view: ViewType; icon: typeof LayoutGrid }[] = [
   { label: "Operations", view: "yard", icon: Route },
   { label: "Analytics", view: "analytics", icon: BarChart3 },
   { label: "Reports", view: "reports", icon: FileText },
-  { label: "Planner", view: "planner", icon: FlaskConical },
+  { label: "Simulation", view: "simulation", icon: Gauge },
 ];
 
 function formatNotificationTime(ts: number): string {
@@ -67,6 +67,10 @@ export default function TopNav() {
   useEffect(() => {
     if (searchOpen) searchRef.current?.focus();
   }, [searchOpen]);
+
+  useEffect(() => {
+    if (view !== "fleet") setSearchOpen(false);
+  }, [view]);
 
   const unread = notifications.length - notifSeen;
   const recent = [...notifications].sort((a, b) => b.timestamp - a.timestamp).slice(0, 8);
@@ -137,44 +141,46 @@ export default function TopNav() {
 
         {/* Right actions */}
         <div className="flex items-center gap-1 ml-auto">
-          {/* Search */}
-          <div className="relative">
-            <button
-              onClick={() => setSearchOpen((o) => !o)}
-              aria-label="Search"
-              className={`w-9 h-9 rounded-xl flex items-center justify-center transition-colors ${
-                searchOpen ? "bg-accent text-white" : "text-ink-soft hover:bg-slate-100"
-              }`}
-            >
-              <Search className="w-4 h-4" />
-            </button>
-            <AnimatePresence>
-              {searchOpen && (
-                <motion.div
-                  initial={{ opacity: 0, y: 6, scale: 0.98 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: 6, scale: 0.98 }}
-                  transition={{ duration: 0.16 }}
-                  className="absolute right-0 top-11 w-[280px] p-2 bg-white border border-line rounded-2xl shadow-xl z-50"
-                >
-                  <input
-                    ref={searchRef}
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    onKeyDown={(e) => e.key === "Enter" && submitSearch()}
-                    placeholder="Search vehicles, zones, tasks…"
-                    className="w-full px-3 py-2 text-xs bg-slate-50 border border-line rounded-xl focus:outline-none focus:ring-2 focus:ring-accent/30"
-                  />
-                  <button
-                    onClick={submitSearch}
-                    className="mt-1.5 w-full py-1.5 rounded-lg bg-navy text-white text-[11px] font-medium"
+          {/* Search — only available on the Fleet page */}
+          {view === "fleet" && (
+            <div className="relative">
+              <button
+                onClick={() => setSearchOpen((o) => !o)}
+                aria-label="Search"
+                className={`w-9 h-9 rounded-xl flex items-center justify-center transition-colors ${
+                  searchOpen ? "bg-accent text-white" : "text-ink-soft hover:bg-slate-100"
+                }`}
+              >
+                <Search className="w-4 h-4" />
+              </button>
+              <AnimatePresence>
+                {searchOpen && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 6, scale: 0.98 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: 6, scale: 0.98 }}
+                    transition={{ duration: 0.16 }}
+                    className="absolute right-0 top-11 w-[280px] p-2 bg-white border border-line rounded-2xl shadow-xl z-50"
                   >
-                    Search in Fleet
-                  </button>
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </div>
+                    <input
+                      ref={searchRef}
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      onKeyDown={(e) => e.key === "Enter" && submitSearch()}
+                      placeholder="Search vehicles, zones, tasks…"
+                      className="w-full px-3 py-2 text-xs bg-slate-50 border border-line rounded-xl focus:outline-none focus:ring-2 focus:ring-accent/30"
+                    />
+                    <button
+                      onClick={submitSearch}
+                      className="mt-1.5 w-full py-1.5 rounded-lg bg-navy text-white text-[11px] font-medium"
+                    >
+                      Search in Fleet
+                    </button>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+          )}
 
           {/* Notifications */}
           <div className="relative" ref={notifRef}>

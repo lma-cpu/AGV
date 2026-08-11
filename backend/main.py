@@ -10,8 +10,11 @@ import json
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+from dotenv import load_dotenv
 from fastapi import FastAPI, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+
+load_dotenv()
 
 from .simulation import Simulation
 from .ai_assistant import AIAssistant
@@ -20,6 +23,7 @@ from .scenarios import (
     ScenarioStore,
     ScenarioPlanner,
     get_recording,
+    spec_to_config,
     validate_spec,
 )
 from .tasks import TaskPriority
@@ -36,6 +40,9 @@ ai.planner = planner
 connected_clients: set[WebSocket] = set()
 simulation_running = False
 simulation_speed = 1.0
+# The ScenarioSpec dict currently driving the live simulation (None until the
+# user applies a scenario from the Simulation page).
+active_spec: dict | None = None
 
 
 async def broadcast(data: dict) -> None:
@@ -52,6 +59,15 @@ async def broadcast(data: dict) -> None:
 
 def get_fleet_state() -> dict:
     return simulation.get_fleet_state()
+
+
+def get_sim_state() -> dict:
+    return {
+        "kpis": simulation.kpis(),
+        "sim_time": round(simulation.sim_time, 1),
+        "spec": active_spec,
+        "speed": simulation_speed,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -72,6 +88,9 @@ async def simulation_loop() -> None:
                 "graph": simulation.graph.to_dict(),
                 "events": simulation.event_log[-20:],
                 "tasks": simulation.task_mgr.to_dict(),
+                "kpis": simulation.kpis(),
+                "sim_time": round(simulation.sim_time, 1),
+                "spec": active_spec,
             })
             tick_count += 1
         except asyncio.CancelledError:
@@ -92,7 +111,7 @@ async def simulation_loop() -> None:
 # ---------------------------------------------------------------------------
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    simulation.seed_initial_tasks()
+    simulation.start()
     task = asyncio.create_task(simulation_loop())
     yield
     global simulation_running
@@ -219,8 +238,6 @@ async def ai_chat(body: dict):
 @app.get("/api/settings")
 def get_settings():
     return {
-        "ollama_url": ai.ollama_url,
-        "ollama_model": ai.model,
         "battery_threshold": simulation.anomaly_detector.low_battery_threshold,
         "stuck_threshold_s": simulation.anomaly_detector.stuck_threshold_s,
         "simulation_speed": simulation_speed,
@@ -230,10 +247,6 @@ def get_settings():
 @app.put("/api/settings")
 def update_settings(body: dict):
     global simulation_speed
-    if "ollama_url" in body:
-        ai.ollama_url = body["ollama_url"]
-    if "ollama_model" in body:
-        ai.model = body["ollama_model"]
     if "battery_threshold" in body:
         simulation.anomaly_detector.low_battery_threshold = body["battery_threshold"]
         simulation.fleet.charge_return_threshold = body["battery_threshold"]
@@ -242,6 +255,44 @@ def update_settings(body: dict):
     if "simulation_speed" in body:
         simulation_speed = max(0.25, min(5.0, float(body["simulation_speed"])))
     return {"status": "ok"}
+
+
+# ---------------------------------------------------------------------------
+# Live simulation control (drives the whole app)
+# ---------------------------------------------------------------------------
+@app.get("/api/sim/state")
+def get_live_sim_state():
+    return get_sim_state()
+
+
+@app.post("/api/sim/configure")
+def configure_live_sim(body: dict):
+    """Rebuild the live simulation from a what-if spec.
+
+    The whole app — 3D/2D maps, fleet, tasks, KPIs, reports — is fed by this one
+    instance, so reconfigure it and every view follows automatically.
+    """
+    global simulation, active_spec
+    spec_dict = body.get("spec") if isinstance(body.get("spec"), dict) else body
+    try:
+        spec = ScenarioSpec.model_validate(spec_dict)
+    except Exception as exc:
+        return {"error": f"Invalid spec: {exc}"}
+    errors = validate_spec(spec)
+    if errors:
+        return {"error": "; ".join(errors)}
+
+    new_sim = Simulation(spec_to_config(spec))
+    new_sim.start()
+    simulation = new_sim
+    active_spec = spec.model_dump()
+    planner.live = simulation
+    return {"status": "ok", "spec": active_spec, "kpis": simulation.kpis()}
+
+
+@app.get("/api/sim/kpis")
+def get_live_kpis():
+    return simulation.kpis()
 
 
 # ---------------------------------------------------------------------------
@@ -383,6 +434,9 @@ async def websocket_endpoint(ws: WebSocket):
             "graph": simulation.graph.to_dict(),
             "events": simulation.event_log[-50:],
             "tasks": simulation.task_mgr.to_dict(),
+            "kpis": simulation.kpis(),
+            "sim_time": round(simulation.sim_time, 1),
+            "spec": active_spec,
         }, default=str))
         while True:
             data = await ws.receive_text()

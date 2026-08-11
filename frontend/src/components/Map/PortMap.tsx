@@ -5,7 +5,7 @@ import { X, Search } from "lucide-react";
 import PanZoomControls from "./PanZoomControls";
 import { usePanZoom } from "../../hooks/usePanZoom";
 import { useFleetState, AGV_TWEEN } from "../../hooks/useFleetState";
-import { BLOCK_AREAS, nodeColor, agvColor, congestionColor, craneColor } from "../../helpers/yard";
+import { BLOCK_AREAS, nodeColor, agvColor, craneColor } from "../../helpers/yard";
 const MAP_W = 1050;
 const MAP_H = 560;
 const WAYPOINT_LABEL_MIN_ZOOM = 1.5;
@@ -42,6 +42,14 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
   const animTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const stepIdxRef = useRef(-1);
   const autoRanRef = useRef(false);
+
+  // Start/Goal markers follow the selected AGV's route; otherwise they mirror
+  // the A* popup's START/GOAL dropdowns.
+  const selectedAgv = useMemo(() => fleet.find((a) => a.id === selectedAgvId), [fleet, selectedAgvId]);
+  const markerStart = selectedAgv ? (selectedAgv.path[0] || selectedAgv.current_node) : localStart;
+  const markerEnd = selectedAgv
+    ? (selectedAgv.path[selectedAgv.path.length - 1] || selectedAgv.destination || "")
+    : localEnd;
 
   const nodeMap = useMemo(() => {
     const m = new Map<string, { x: number; y: number }>();
@@ -234,7 +242,6 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
         {graph.edges.map((e) => {
           const n1 = nodeMap.get(e.n1), n2 = nodeMap.get(e.n2);
           if (!n1 || !n2) return null;
-          const c = e.congestion || 0;
           const dx = n2.x - n1.x, dy = n2.y - n1.y;
           const len = Math.hypot(dx, dy) || 1;
           const ux = dx / len, uy = dy / len;
@@ -243,15 +250,13 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
           return (
             <g key={`${e.n1}-${e.n2}`}>
               <line x1={n1.x} y1={n1.y} x2={n2.x} y2={n2.y}
-                stroke={congestionColor(c)}
-                strokeWidth={c > 0 ? Math.min(2 + c * 0.5, 4) : 1}
-                strokeDasharray={c > 0 ? "4 2" : "none"}
-                className="transition-all duration-300"
+                stroke="var(--map-road)"
+                strokeWidth={1}
               />
               {e.directed && (
                 <polygon
                   points={`${(mx + ux * 5).toFixed(1)},${(my + uy * 5).toFixed(1)} ${(mx - ux * 4 + px * 3.5).toFixed(1)},${(my - uy * 4 + py * 3.5).toFixed(1)} ${(mx - ux * 4 - px * 3.5).toFixed(1)},${(my - uy * 4 - py * 3.5).toFixed(1)}`}
-                  fill={c > 0 ? congestionColor(c) : "var(--map-road)"}
+                  fill="var(--map-road)"
                   opacity={0.9}
                 />
               )}
@@ -260,7 +265,7 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
         })}
 
         {/* Dijkstra comparison path (hidden when identical to A* to avoid overlap) */}
-        {localDijkstra && !pathsIdentical && localDijkPath.length > 1 && localDijkPath.map((nodeId, i) => {
+        {!selectedAgvId && localDijkstra && !pathsIdentical && localDijkPath.length > 1 && localDijkPath.map((nodeId, i) => {
           if (i === 0) return null;
           const prev = nodeMap.get(localDijkPath[i - 1]), curr = nodeMap.get(nodeId);
           if (!prev || !curr) return null;
@@ -270,30 +275,53 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
           );
         })}
 
-        {/* AGV routes (draw under A* path) */}
-        {fleet.filter(a => a.path?.length > 1 && a.status === "en_route").map((agv) => (
+        {/* Selected AGV full route — clear solid orange line, only this one is shown */}
+        {selectedAgvId && (() => {
+          const sel = fleet.find((a) => a.id === selectedAgvId);
+          if (!sel || sel.path.length < 2) return null;
+          const pts = sel.path
+            .map((id) => nodeMap.get(id))
+            .filter((p): p is { x: number; y: number } => !!p);
+          if (pts.length !== sel.path.length) return null;
+          let d = `M ${pts[0].x} ${pts[0].y}`;
+          for (let i = 1; i < pts.length; i++) d += ` L ${pts[i].x} ${pts[i].y}`;
+          return (
+            <path
+              d={d}
+              fill="none"
+              stroke="var(--color-accent)"
+              strokeWidth={4}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              opacity={1}
+            />
+          );
+        })()}
+
+        {/* All AGV routes (only when no AGV is selected) */}
+        {!selectedAgvId && fleet.filter(a => a.path?.length > 1 && a.status === "en_route").map((agv) => (
           agv.path.map((nodeId, i) => {
             if (i === 0) return null;
             const prev = nodeMap.get(agv.path[i - 1]), curr = nodeMap.get(nodeId);
             if (!prev || !curr) return null;
             return (
               <line key={`agv-route-${agv.id}-${i}`} x1={prev.x} y1={prev.y} x2={curr.x} y2={curr.y}
-                stroke={selectedAgvId === agv.id ? "var(--color-accent)" : "var(--map-route)"}
-                strokeWidth={selectedAgvId === agv.id ? 1.5 : 0.8}
-                strokeDasharray="3 3" strokeLinecap="round" opacity={selectedAgvId === agv.id ? 0.8 : 0.3} />
+                stroke="var(--map-route)"
+                strokeWidth={0.8}
+                strokeDasharray="3 3" strokeLinecap="round" opacity={0.3} />
             );
           })
         ))}
 
         {/* A* search visualization — explored edges light up as the search advances */}
-        {localShowProcess && exploredEdges.map((e) => (
+        {!selectedAgvId && localShowProcess && exploredEdges.map((e) => (
           <line key={`explored-${e.key}`} x1={e.x1} y1={e.y1} x2={e.x2} y2={e.y2}
             stroke="var(--map-explored)" strokeWidth={2} strokeLinecap="round"
             className="map-explored-edge"
             opacity={searchComplete ? 0.3 : 0.85} />
         ))}
 
-        {localShowProcess && currentNode && (() => {
+        {!selectedAgvId && localShowProcess && currentNode && (() => {
           const pos = nodeMap.get(currentNode.node);
           if (!pos) return null;
           return (
@@ -304,7 +332,7 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
         })()}
 
         {/* A* final path — draws in after the explored-edge animation completes */}
-        {searchComplete && pathDraw && (
+        {!selectedAgvId && searchComplete && pathDraw && (
           <motion.path
             d={pathDraw.d}
             fill="none"
@@ -339,6 +367,18 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
                   opacity={isWaypoint ? 0.5 : 1}>
                   {n.id}
                 </text>
+              )}
+              {markerStart === n.id && (
+                <g className="pointer-events-none" data-no-pan="true">
+                  <circle cx={n.x} cy={n.y} r={9} fill="none" stroke="#22c55e" strokeWidth={3} />
+                  <circle cx={n.x} cy={n.y} r={2.5} fill="#22c55e" />
+                </g>
+              )}
+              {markerEnd === n.id && markerEnd !== markerStart && (
+                <g className="pointer-events-none" data-no-pan="true">
+                  <circle cx={n.x} cy={n.y} r={9} fill="none" stroke="#ef4444" strokeWidth={3} />
+                  <circle cx={n.x} cy={n.y} r={2.5} fill="#ef4444" />
+                </g>
               )}
             </g>
           );
@@ -387,6 +427,8 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
         <span><span className="inline-block w-2 h-2 rounded-full bg-[#10b981] mr-1 align-middle" />Charge</span>
         <span><span className="inline-block w-2 h-2 rounded-full bg-[var(--map-waypoint)] mr-1 align-middle" />Waypoint</span>
         <span><span className="inline-block w-2 h-2 rounded-full bg-[#334155] mr-1 align-middle" />Disabled</span>
+        <span><span className="inline-block w-2 h-2 rounded-full bg-[#22c55e] mr-1 align-middle" />Start</span>
+        <span><span className="inline-block w-2 h-2 rounded-full bg-[#ef4444] mr-1 align-middle" />Goal</span>
         <span><span className="inline-block w-3 h-0.5 bg-accent mr-1 align-middle" />A* Path</span>
         {localDijkstra && !pathsIdentical && localDijkPath.length > 1 && (
           <span><span className="inline-block w-3 mr-1 align-middle" style={{ borderTop: "2px dashed #6b7280", height: 0 }} />Dijkstra Path</span>

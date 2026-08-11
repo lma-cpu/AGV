@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { AGV, GraphData, LogEvent, ViewType, TasksData } from "../types";
+import type { AGV, GraphData, LogEvent, ViewType, TasksData, LiveKpis, ScenarioSpec } from "../types";
 
 interface AppState {
   graph: GraphData;
@@ -19,6 +19,9 @@ interface AppState {
   aiChatMessages: { role: string; content: string }[];
   replayFleet: AGV[] | null;
   replayGraph: GraphData | null;
+  kpis: LiveKpis | null;
+  simTime: number;
+  activeSpec: ScenarioSpec | null;
 
   setGraph: (g: GraphData) => void;
   setFleet: (agvs: AGV[]) => void;
@@ -39,6 +42,9 @@ interface AppState {
   setReplayFleet: (agvs: AGV[] | null) => void;
   setReplayGraph: (g: GraphData | null) => void;
   clearReplay: () => void;
+  setKpis: (k: LiveKpis) => void;
+  setSimTime: (t: number) => void;
+  setActiveSpec: (s: ScenarioSpec | null) => void;
 }
 
 export const useStore = create<AppState>((set) => ({
@@ -59,6 +65,9 @@ export const useStore = create<AppState>((set) => ({
   aiChatMessages: [],
   replayFleet: null,
   replayGraph: null,
+  kpis: null,
+  simTime: 0,
+  activeSpec: null,
 
   setGraph: (g) => set({ graph: g }),
   setFleet: (agvs) => set({ fleet: agvs }),
@@ -79,4 +88,7 @@ export const useStore = create<AppState>((set) => ({
   setReplayFleet: (agvs) => set({ replayFleet: agvs }),
   setReplayGraph: (g) => set({ replayGraph: g }),
   clearReplay: () => set({ replayFleet: null, replayGraph: null }),
+  setKpis: (k) => set({ kpis: k }),
+  setSimTime: (t) => set({ simTime: t }),
+  setActiveSpec: (s) => set({ activeSpec: s }),
 }));
