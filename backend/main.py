@@ -143,6 +143,7 @@ PUBLIC_PATHS = {
     "/icons.svg",
     "/api/auth/status",
     "/api/auth/login",
+    "/api/health",
 }
 
 
@@ -530,6 +531,11 @@ async def websocket_endpoint(ws: WebSocket):
         connected_clients.discard(ws)
     except Exception:
         connected_clients.discard(ws)
+
+
+@app.get("/api/health")
+def health():
+    return {"status": "ok"}
 
 
 # ---------------------------------------------------------------------------
