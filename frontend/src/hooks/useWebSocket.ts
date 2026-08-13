@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useStore } from "../stores/useStore";
+import { useAuth } from "../stores/useAuth";
 import type { LiveKpis, ScenarioSpec } from "../types";
 
 export function useWebSocket() {
@@ -35,13 +36,15 @@ export function useWebSocket() {
       : window.location.host;
 
     const loadInitialState = async () => {
+      const authToken = useAuth.getState().token;
+      const authHeaders: Record<string, string> = authToken ? { Authorization: `Bearer ${authToken}` } : {};
       try {
         const [graphRes, fleetRes, eventsRes, tasksRes, simRes] = await Promise.all([
-          fetch(`${apiBase}/api/graph`),
-          fetch(`${apiBase}/api/fleet`),
-          fetch(`${apiBase}/api/events?limit=50`),
-          fetch(`${apiBase}/api/tasks`),
-          fetch(`${apiBase}/api/sim/state`),
+          fetch(`${apiBase}/api/graph`, { headers: authHeaders }),
+          fetch(`${apiBase}/api/fleet`, { headers: authHeaders }),
+          fetch(`${apiBase}/api/events?limit=50`, { headers: authHeaders }),
+          fetch(`${apiBase}/api/tasks`, { headers: authHeaders }),
+          fetch(`${apiBase}/api/sim/state`, { headers: authHeaders }),
         ]);
 
         if (graphRes.ok) {
@@ -79,7 +82,9 @@ export function useWebSocket() {
 
     const connect = () => {
       const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-      const ws = new WebSocket(`${protocol}//${wsBase}/ws`);
+      const authToken = useAuth.getState().token;
+      const authQuery = authToken ? `?token=${encodeURIComponent(authToken)}` : "";
+      const ws = new WebSocket(`${protocol}//${wsBase}/ws${authQuery}`);
       wsRef.current = ws;
 
       ws.onopen = () => {

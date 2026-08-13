@@ -11,11 +11,13 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, Response, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 load_dotenv()
 
+from .auth import AUTH_REQUIRED, ADMIN_USER, create_token, verify_password, verify_token
 from .simulation import Simulation
 from .ai_assistant import AIAssistant
 from .scenarios import (
@@ -129,6 +131,68 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# ---------------------------------------------------------------------------
+# Auth
+# ---------------------------------------------------------------------------
+# Paths reachable without a token. The docs UI and the two auth bootstrap
+# routes are always public; everything else (REST + /ws) requires a token when
+# AUTH_REQUIRED is on.
+PUBLIC_PATHS = {
+    "/",
+    "/favicon.svg",
+    "/icons.svg",
+    "/api/auth/status",
+    "/api/auth/login",
+}
+
+
+@app.middleware("http")
+async def require_auth_middleware(request: Request, call_next):
+    path = request.url.path
+    public = (
+        path in PUBLIC_PATHS
+        or path.startswith("/assets")
+        or path.startswith("/docs")
+        or path.startswith("/redoc")
+        or path.startswith("/openapi.json")
+    )
+    if AUTH_REQUIRED and not public:
+        header = request.headers.get("authorization", "")
+        token = header[7:] if header.lower().startswith("bearer ") else ""
+        payload = verify_token(token)
+        if payload is None:
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        request.state.auth_user = payload
+    return await call_next(request)
+
+
+@app.get("/api/auth/status")
+def auth_status():
+    return {"required": AUTH_REQUIRED, "user": ADMIN_USER if AUTH_REQUIRED else None}
+
+
+@app.post("/api/auth/login")
+def auth_login(body: dict):
+    if not AUTH_REQUIRED:
+        return {"token": create_token(), "user": ADMIN_USER, "role": "admin"}
+    if body.get("username") != ADMIN_USER or not verify_password(body.get("password", "")):
+        return JSONResponse({"error": "Invalid credentials"}, status_code=401)
+    return {"token": create_token(ADMIN_USER), "user": ADMIN_USER, "role": "admin"}
+
+
+@app.get("/api/auth/me")
+def auth_me(request: Request):
+    payload = getattr(request.state, "auth_user", None)
+    user = payload["sub"] if payload else ADMIN_USER
+    role = payload["role"] if payload else "admin"
+    return {"user": user, "role": role}
+
+
+@app.post("/api/auth/logout")
+def auth_logout():
+    return {"status": "ok"}
+
+
 
 # ---------------------------------------------------------------------------
 # REST endpoints
@@ -233,6 +297,20 @@ async def ai_chat(body: dict):
     fleet_state = get_fleet_state()
     reply = await ai.chat(message, fleet_state)
     return {"reply": reply}
+
+
+@app.get("/api/prolog/status")
+def prolog_status():
+    """Prolog dispatch status: availability, active policy, and the rule
+    chain behind the most recent assignments (the 'why' behind dispatch)."""
+    from .prolog import prolog_available
+
+    last = getattr(simulation, "_prolog_last", None)
+    return {
+        "available": prolog_available(),
+        "assignment_policy": simulation.assignment_policy,
+        "last_dispatch": last,
+    }
 
 
 @app.get("/api/settings")
@@ -424,6 +502,11 @@ def export_scenario(sid: str):
 # ---------------------------------------------------------------------------
 @app.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket):
+    if AUTH_REQUIRED:
+        token = ws.query_params.get("token", "")
+        if verify_token(token) is None:
+            await ws.close(code=4401)
+            return
     await ws.accept()
     connected_clients.add(ws)
     try:
@@ -447,3 +530,37 @@ async def websocket_endpoint(ws: WebSocket):
         connected_clients.discard(ws)
     except Exception:
         connected_clients.discard(ws)
+
+
+# ---------------------------------------------------------------------------
+# Static frontend (single-service deployment)
+#
+# In production the built React app (frontend/dist) is served from the same
+# FastAPI process that hosts /api and /ws, so Railway runs one service. The
+# SPA fallback returns index.html for any non-API route (the app uses
+# client-side view switching, not real URL paths).
+# ---------------------------------------------------------------------------
+FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
+if FRONTEND_DIST.exists() and (FRONTEND_DIST / "assets").exists():
+    from fastapi.responses import FileResponse
+    from fastapi.staticfiles import StaticFiles
+
+    app.mount("/assets", StaticFiles(directory=FRONTEND_DIST / "assets"), name="assets")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def spa_fallback(full_path: str):
+        # Never shadow API, WebSocket, docs, or the auth bootstrap routes.
+        if (
+            full_path.startswith("api/")
+            or full_path == "api"
+            or full_path.startswith("ws")
+            or full_path.startswith("docs")
+            or full_path.startswith("redoc")
+            or full_path.startswith("openapi.json")
+        ):
+            return JSONResponse({"error": "Not Found"}, status_code=404)
+
+        candidate = FRONTEND_DIST / full_path
+        if full_path and candidate.is_file():
+            return FileResponse(candidate)
+        return FileResponse(FRONTEND_DIST / "index.html")
