@@ -5,9 +5,8 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
-import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { BLOCK_AREAS, toWorld } from "../../helpers/yard";
-import type { GraphNode } from "../../types";
+import type { GraphNode, TasksData } from "../../types";
 import type { AgvMotionState } from "../../hooks/useFleetState";
 
 /* ------------------------------------------------------------------ */
@@ -192,9 +191,94 @@ function makeShipNameTexture(): THREE.CanvasTexture {
   return shipNameTexture;
 }
 
+/* Soft white-foam texture (bright centre fading to transparent) for vessel
+ * wakes and hull waterlines. */
+let foamTexture: THREE.CanvasTexture | null = null;
+function makeFoamTexture(): THREE.CanvasTexture {
+  if (foamTexture) return foamTexture;
+  const c = document.createElement("canvas");
+  c.width = 128;
+  c.height = 256;
+  const ctx = c.getContext("2d")!;
+  ctx.clearRect(0, 0, 128, 256);
+  const grad = ctx.createLinearGradient(0, 0, 0, 256);
+  grad.addColorStop(0, "rgba(255,255,255,0)");
+  grad.addColorStop(0.3, "rgba(255,255,255,0.45)");
+  grad.addColorStop(0.55, "rgba(255,255,255,0.95)");
+  grad.addColorStop(0.75, "rgba(255,255,255,0.85)");
+  grad.addColorStop(1, "rgba(255,255,255,0.35)");
+  ctx.fillStyle = grad;
+  for (let i = 0; i < 90; i++) {
+    ctx.beginPath();
+    ctx.arc(Math.random() * 128, Math.random() * 256, 2 + Math.random() * 5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  foamTexture = new THREE.CanvasTexture(c);
+  foamTexture.colorSpace = THREE.SRGBColorSpace;
+  return foamTexture;
+}
+
+let glowTexture: THREE.CanvasTexture | null = null;
+function makeGlowTexture(): THREE.CanvasTexture {
+  if (glowTexture) return glowTexture;
+  const c = document.createElement("canvas");
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext("2d")!;
+  ctx.clearRect(0, 0, 128, 128);
+  const grad = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+  grad.addColorStop(0, "rgba(255,255,255,1)");
+  grad.addColorStop(0.25, "rgba(255,255,255,0.55)");
+  grad.addColorStop(0.6, "rgba(255,255,255,0.14)");
+  grad.addColorStop(1, "rgba(255,255,255,0)");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 128, 128);
+  glowTexture = new THREE.CanvasTexture(c);
+  glowTexture.colorSpace = THREE.SRGBColorSpace;
+  return glowTexture;
+}
+
+let padTexture: THREE.CanvasTexture | null = null;
+function makePadTexture(): THREE.CanvasTexture {
+  if (padTexture) return padTexture;
+  const c = document.createElement("canvas");
+  c.width = 256;
+  c.height = 192;
+  const ctx = c.getContext("2d")!;
+  ctx.clearRect(0, 0, 256, 192);
+  ctx.strokeStyle = "rgba(255,255,255,0.95)";
+  ctx.lineWidth = 9;
+  ctx.strokeRect(14, 14, 228, 164);
+  ctx.lineWidth = 4;
+  ctx.strokeRect(30, 30, 196, 132);
+  ctx.fillStyle = "rgba(255,255,255,0.95)";
+  ctx.font = "bold 40px Menlo, monospace";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("CHARGE", 128, 80);
+  ctx.font = "bold 24px Menlo, monospace";
+  ctx.fillText("BAY", 128, 124);
+  ctx.lineWidth = 7;
+  const t = 24;
+  const corners: [number, number, number, number][] = [
+    [14, 14, 1, 1], [242, 14, -1, 1], [14, 178, 1, -1], [242, 178, -1, -1],
+  ];
+  for (const [sx, sy, dx, dy] of corners) {
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.lineTo(sx + dx * t, sy);
+    ctx.lineTo(sx + dx * t, sy + dy * t);
+    ctx.stroke();
+  }
+  padTexture = new THREE.CanvasTexture(c);
+  padTexture.colorSpace = THREE.SRGBColorSpace;
+  return padTexture;
+}
+
 /* Dark "control room" variant of the ground palette */
 const COLORS_DARK = {
-  ground: 0x0f1826,
+  /* Ground blends into the dashboard canvas (--color-canvas: #0b1424). */
+  ground: 0x0b1424,
   road: 0x1a2838,
   roadStroke: 0x2c3f57,
   apron: 0x142033,
@@ -206,6 +290,8 @@ const COLORS_DARK = {
 
 const AGV_BODY_GEO = new THREE.BoxGeometry(9, 4, 13);
 const AGV_CAB_GEO = new THREE.BoxGeometry(4, 3, 3.5);
+/* Container riding on an AGV: long axis along the vehicle (z), overhanging width. */
+const AGV_LOAD_GEO = new THREE.BoxGeometry(10, 3, 14);
 const AGV_RING_GEO = new THREE.RingGeometry(4.5, 6, 32);
 const AGV_WHEEL_GEO = (() => {
   const g = new THREE.CylinderGeometry(1.6, 1.6, 1.1, 14);
@@ -216,17 +302,29 @@ const LIGHT_GEO = new THREE.BoxGeometry(1.2, 0.8, 0.3);
 const BRAKE_GEO = new THREE.BoxGeometry(2.2, 0.8, 0.4);
 const BEAD_GEO = new THREE.SphereGeometry(2, 14, 14);
 const RING_PULSE_GEO = new THREE.RingGeometry(0.9, 1.35, 32);
+/* Pickup / dropoff task markers: a ground ring + a floating beacon. */
+const TASK_RING_GEO = new THREE.RingGeometry(4, 5, 40);
+const TASK_BEACON_GEO = new THREE.CylinderGeometry(0.9, 0.9, 6, 10);
+const TASK_GLOBE_GEO = new THREE.SphereGeometry(2.2, 16, 16);
 const TRAIL_POINTS = 18;
 const FX_N = 14;
 
-/* QC load-cycle animation. */
-const QC_BOOM_Z = -34; /* boom/trolley/hook local z → world z=6 (over the ship) */
-const QC_CYCLE = 6.5;
+/* QC load-cycle animation.
+ * Two-axis transfer: the trolley sweeps from over the ship deck (world z≈6)
+ * to the shore-side set position over the apron/AGV lane (world z=40+), so the
+ * crane can hand a container between the deck and a waiting AGV / lane stack.
+ * Deck and shore positions are grounded in local (crane-group) coordinates. */
+const QC_BOOM_Z = -34; /* boom local z over the ship (world z=6) */
+const QC_SHORE_Z = 9;  /* boom local z over the apron set position (world z=49), clear of the rail bed */
+const QC_CYCLE = 7;
 const QC_DECK_X = 48; /* trolley x above the ship deck (local) */
-const QC_YARD_X = -34; /* trolley x above the shore-side set position (local) */
-const QC_DECK_Y = 16; /* hook height when grabbing/placing on deck */
+const QC_SHORE_X = -34; /* trolley x above the shore-side set position (local) */
+const QC_DECK_Y = 16; /* hook height when grabbing/placing on deck (world, pre-bob) */
+const QC_SHORE_Y = 5; /* hook height when grabbing/placing on the shore stack (world) */
 const QC_LIFT_Y = 40; /* hook height while carrying */
 const QC_BOX_GEO = new THREE.BoxGeometry(14, 3, 10);
+const QC_STACK_MAX = 3; /* max height of a grounded deck / shore transfer stack */
+const QC_GANTRY_RANGE = 40; /* quay cranes reposition up to one deck bay each way (±bay pitch) */
 
 const CRANE_BODY_GEO = new THREE.BoxGeometry(9, 4, 17);
 const CRANE_MAST_GEO = new THREE.BoxGeometry(2.5, 10, 2.5);
@@ -255,6 +353,16 @@ function defaultCameraPosition(): THREE.Vector3 {
   return DEFAULT_TARGET.clone().add(dir);
 }
 
+/* One-shot guided camera tour across the facility. Each stop holds long
+ * enough for the operator to take in that area before gliding to the next. */
+const TOUR_STOPS: { pos: THREE.Vector3; target: THREE.Vector3; dwell: number }[] = [
+  { pos: new THREE.Vector3(500, 330, 640), target: new THREE.Vector3(500, 0, 300), dwell: 2.4 },
+  { pos: new THREE.Vector3(930, 440, -120), target: new THREE.Vector3(500, 0, 260), dwell: 2.8 },
+  { pos: new THREE.Vector3(760, 250, 150), target: new THREE.Vector3(620, 0, 280), dwell: 2.2 },
+  { pos: new THREE.Vector3(230, 330, 120), target: new THREE.Vector3(350, 0, 260), dwell: 2.6 },
+  { pos: new THREE.Vector3(640, 300, 520), target: new THREE.Vector3(500, 0, 430), dwell: 2.2 },
+];
+
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
 
 const easeInOutCubic = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
@@ -263,43 +371,110 @@ const easeInOutCubic = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2
 /* Shaders (water waves + selective-bloom composite)                    */
 /* ------------------------------------------------------------------ */
 
+/* Four Gerstner waves drive the ocean: the vertex displacement, the analytic
+ * surface normal, and the crest height all derive from the same sums, so
+ * silhouettes, shading and foam stay consistent. */
+const GERSTNER = /* glsl */ `
+  vec2 waveDir(int i) {
+    if (i == 0) return vec2(0.72, 0.69);
+    if (i == 1) return vec2(-0.40, 0.92);
+    if (i == 2) return vec2(0.95, -0.32);
+    return vec2(0.10, -0.99);
+  }
+  float waveAmp(int i) {
+    if (i == 0) return 0.55;
+    if (i == 1) return 0.35;
+    if (i == 2) return 0.75;
+    return 0.22;
+  }
+  float waveLen(int i) {
+    if (i == 0) return 55.0;
+    if (i == 1) return 32.0;
+    if (i == 2) return 95.0;
+    return 20.0;
+  }
+  float waveSpeed(int i) {
+    if (i == 0) return 1.1;
+    if (i == 1) return 1.5;
+    if (i == 2) return 0.7;
+    return 1.9;
+  }
+  float waveSteep(int i) {
+    if (i == 0) return 0.5;
+    if (i == 1) return 0.4;
+    if (i == 2) return 0.6;
+    return 0.3;
+  }
+  float wavePhase(int i, vec2 p, float t) {
+    vec2 d = waveDir(i);
+    return (6.28318 / waveLen(i)) * dot(d, p) + waveSpeed(i) * t;
+  }
+  /* Displace p by the Gerstner sum; returns the surface height at that point. */
+  float gerstner(inout vec2 p, float t) {
+    vec2 q = p;
+    float h = 0.0;
+    for (int i = 0; i < 4; i++) {
+      vec2 d = waveDir(i);
+      float a = waveAmp(i);
+      float f = wavePhase(i, q, t);
+      p -= waveSteep(i) * a * d * cos(f);
+      h += a * sin(f);
+    }
+    return h;
+  }
+  /* Analytic surface normal from the Gerstner derivatives. */
+  vec3 gerstnerNormal(vec2 p, float t) {
+    vec3 n = vec3(0.0, 1.0, 0.0);
+    for (int i = 0; i < 4; i++) {
+      vec2 d = waveDir(i);
+      float w = 6.28318 / waveLen(i);
+      float a = waveAmp(i);
+      float f = wavePhase(i, p, t);
+      float wa = w * a;
+      n.x -= d.x * wa * cos(f);
+      n.z -= d.y * wa * cos(f);
+      n.y -= waveSteep(i) * wa * sin(f);
+    }
+    return normalize(n);
+  }
+  /* Undisplaced crest height, used to gate foam near wave tops. */
+  float gerstnerHeight(vec2 p, float t) {
+    float h = 0.0;
+    for (int i = 0; i < 4; i++) {
+      h += waveAmp(i) * sin(wavePhase(i, p, t));
+    }
+    return h;
+  }
+`;
+
 const WATER_VERT = /* glsl */ `
+  ${GERSTNER}
   uniform float uTime;
   varying vec3 vWorldPos;
   void main() {
     vec3 p = position;
-    float w1 = sin(p.x * 0.08 + uTime * 0.9) * cos(p.z * 0.07 + uTime * 0.6);
-    float w2 = sin(p.x * 0.13 + p.z * 0.1 + uTime * 1.3);
-    p.y += w1 * 0.6 + w2 * 0.5;
+    vec2 pxz = p.xz;
+    p.y += gerstner(pxz, uTime);
+    p.x = pxz.x;
+    p.z = pxz.y;
     vWorldPos = (modelMatrix * vec4(p, 1.0)).xyz;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
   }
 `;
 
 const WATER_FRAG = /* glsl */ `
+  ${GERSTNER}
   uniform float uTime;
+  uniform float uNight;
   uniform vec3 uDeep;
   uniform vec3 uShallow;
   uniform vec3 uSunDir;
   uniform vec3 uCameraPos;
   varying vec3 vWorldPos;
 
-  float heightAt(vec2 p) {
-    float w1 = sin(p.x * 0.08 + uTime * 0.9) * cos(p.y * 0.07 + uTime * 0.6);
-    float w2 = sin(p.x * 0.13 + p.y * 0.1 + uTime * 1.3);
-    return 0.6 * w1 + 0.5 * w2;
-  }
-
-  vec3 waterNormal(vec2 p) {
-    float e = 0.7;
-    float hx = heightAt(p + vec2(e, 0.0)) - heightAt(p - vec2(e, 0.0));
-    float hz = heightAt(p + vec2(0.0, e)) - heightAt(p - vec2(0.0, e));
-    return normalize(vec3(-hx / (2.0 * e), 1.0, -hz / (2.0 * e)));
-  }
-
   void main() {
     vec2 pxz = vWorldPos.xz;
-    vec3 n = waterNormal(pxz);
+    vec3 n = gerstnerNormal(pxz, uTime);
     vec3 v = normalize(uCameraPos - vWorldPos);
     vec3 r = reflect(-uSunDir, n);
     float spec = pow(max(dot(v, r), 0.0), 90.0) * 1.4;
@@ -307,10 +482,61 @@ const WATER_FRAG = /* glsl */ `
     float fres = pow(1.0 - max(dot(n, v), 0.0), 3.0);
     float shore = smoothstep(-150.0, 30.0, pxz.y);
     vec3 col = mix(uDeep, uShallow, shore);
-    col = mix(col, vec3(0.8, 0.92, 1.0), fres * 0.55);
-    col += vec3(1.0, 0.95, 0.82) * spec;
-    col += vec3(0.7, 0.85, 1.0) * glitter;
-    gl_FragColor = vec4(col, 0.94);
+
+    /* Fresnel sky reflection: the sea mirrors a procedural sky gradient plus
+     * a sun streak, so it reads as lit water rather than a flat fill. */
+    vec3 reflectDir = reflect(-v, n);
+    float skyH = clamp(reflectDir.y, 0.0, 1.0);
+    vec3 reflCol = mix(
+      mix(vec3(0.20, 0.28, 0.40), vec3(0.05, 0.10, 0.24), uNight),
+      mix(vec3(0.82, 0.92, 1.00), vec3(0.10, 0.20, 0.36), uNight),
+      pow(skyH, 0.55)
+    );
+    float sunStreak = pow(max(dot(reflectDir, normalize(uSunDir)), 0.0), 260.0);
+    reflCol += vec3(1.0, 0.90, 0.70) * sunStreak * 1.5 * (1.0 - uNight);
+    col = mix(col, reflCol, fres * 0.55);
+    col += vec3(1.0, 0.95, 0.82) * spec * (1.0 - uNight);
+    col += vec3(0.7, 0.85, 1.0) * glitter * (1.0 - uNight);
+
+    /* Crest foam: bright streaks where the Gerstner height approaches the
+     * theoretical maximum. */
+    float foam = smoothstep(0.95, 1.55, gerstnerHeight(pxz, uTime));
+    col = mix(col, vec3(0.92, 0.96, 1.0), foam * 0.75);
+
+    /* Fade the water out toward its far and side edges so it melts into the
+     * fogged ground apron instead of ending at a sharp rectangle. */
+    float edgeFade = smoothstep(-190.0, -110.0, vWorldPos.z)
+                 * smoothstep(-90.0, 30.0, vWorldPos.x)
+                 * (1.0 - smoothstep(990.0, 1110.0, vWorldPos.x));
+    gl_FragColor = vec4(col, 0.94 * clamp(edgeFade, 0.0, 1.0));
+  }
+`;
+
+/* Port sky dome. Colors are driven by uniforms so the dome always blends with
+ * the dashboard canvas (#0b1424 in dark mode), with a soft sun glow that fades
+ * at night via uNight. */
+const SKY_VERT = /* glsl */ `
+  varying vec3 vWorldPos;
+  void main() {
+    vWorldPos = (modelMatrix * vec4(position, 1.0)).xyz;
+    gl_Position = projectionMatrix * viewMatrix * vec4(vWorldPos, 1.0);
+  }
+`;
+
+const SKY_FRAG = /* glsl */ `
+  uniform float uNight;
+  uniform vec3 uSunDir;
+  uniform vec3 uTop;
+  uniform vec3 uHorizon;
+  varying vec3 vWorldPos;
+
+  void main() {
+    vec3 dir = normalize(vWorldPos);
+    float h = clamp(dir.y, 0.0, 1.0);
+    vec3 col = mix(uHorizon, uTop, pow(h, 0.55));
+    float sunAmt = pow(max(dot(dir, normalize(uSunDir)), 0.0), 90.0);
+    col += sunAmt * vec3(1.0, 0.92, 0.74) * (1.0 - uNight);
+    gl_FragColor = vec4(col, 1.0);
   }
 `;
 
@@ -339,6 +565,103 @@ const AddGlowShader = {
   `,
 };
 
+/* Film-grain + chromatic aberration + vignette: applied last so the final
+ * frame feels like camera footage rather than a sterile render. */
+const CinematicShader = {
+  uniforms: {
+    tDiffuse: { value: null },
+    uTime: { value: 0 },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform float uTime;
+    varying vec2 vUv;
+
+    float hash(vec2 p) {
+      return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+    }
+
+    void main() {
+      vec2 uv = vUv;
+      vec2 center = uv - 0.5;
+      float dist = length(center);
+      vec2 dir = dist > 0.0001 ? center / dist : vec2(0.0);
+
+      /* Chromatic aberration: red/blue shift outward from the frame center. */
+      float shift = 0.0035 * dist * dist;
+      float r = texture2D(tDiffuse, uv + dir * shift).r;
+      float g = texture2D(tDiffuse, uv).g;
+      float b = texture2D(tDiffuse, uv - dir * shift).b;
+      vec3 col = vec3(r, g, b);
+
+      /* Film grain (dithers with time so it flickers). */
+      float grain = (hash(uv * 240.0 + fract(uTime) * 57.0) - 0.5) * 0.05;
+      col += grain;
+
+      /* Vignette: darken the corners. */
+      col *= 1.0 - 0.35 * smoothstep(0.35, 0.9, dist);
+
+      gl_FragColor = vec4(col, 1.0);
+    }
+  `,
+};
+
+/* Route dashes with an animatable offset. three r185's LineDashedMaterial only
+ * exposes `scale` (no lineDashOffset), so we roll our own with a real uniform
+ * and the same fog / tonemapping handling as the built-in dashed shader. */
+function makeRouteDashMaterial(color: number, opacity: number): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uColor: { value: new THREE.Color(color) },
+      uOpacity: { value: opacity },
+      uDashSize: { value: 8 },
+      uGapSize: { value: 5 },
+      uDashOffset: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      attribute float lineDistance;
+      varying float vLineDistance;
+      #include <common>
+      #include <fog_pars_vertex>
+      void main() {
+        vLineDistance = lineDistance;
+        vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+        gl_Position = projectionMatrix * mvPosition;
+        #include <fog_vertex>
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      uniform float uDashSize;
+      uniform float uGapSize;
+      uniform float uDashOffset;
+      varying float vLineDistance;
+      #include <common>
+      #include <fog_pars_fragment>
+      void main() {
+        float totalSize = uDashSize + uGapSize;
+        if (mod(vLineDistance - uDashOffset, totalSize) > uDashSize) discard;
+        gl_FragColor = vec4(uColor, uOpacity);
+        #include <fog_fragment>
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    fog: true,
+    toneMapped: true,
+  });
+}
+
 function disposeMaterial(material: THREE.Material | THREE.Material[]): void {
   const list = Array.isArray(material) ? material : [material];
   for (const m of list) {
@@ -362,7 +685,7 @@ interface AgvNode {
   hasTarget: boolean;
   route: THREE.Line | null;
   routeKey: string;
-  routeMat: THREE.LineBasicMaterial | THREE.LineDashedMaterial | null;
+  routeMat: THREE.LineBasicMaterial | THREE.ShaderMaterial | null;
   routePoints: THREE.Vector3[];
   from: THREE.Vector3;
   to: THREE.Vector3;
@@ -377,9 +700,16 @@ interface AgvNode {
   brakeMat: THREE.MeshStandardMaterial | null;
   blinkerLMat: THREE.MeshStandardMaterial | null;
   blinkerRMat: THREE.MeshStandardMaterial | null;
+  headMat: THREE.MeshStandardMaterial | null;
   bead: THREE.Mesh | null;
   beadMat: THREE.MeshStandardMaterial | null;
   trail: TrailState | null;
+  /* Container riding on the AGV (non-crane vehicles only). */
+  load: THREE.Mesh | null;
+  loaded: boolean;
+  loadT0: number;
+  loadMat: THREE.MeshStandardMaterial | null;
+  currentTaskId: string | null;
 }
 
 interface TrailState {
@@ -400,6 +730,20 @@ interface ChargerFx {
   agvPos: THREE.Vector3;
 }
 
+/* Ship funnel smoke: a small sprite pool that drifts up with wind and fades. */
+interface SmokeFx {
+  sprites: THREE.Sprite[];
+  mats: THREE.SpriteMaterial[];
+  age: number[];
+  life: number[];
+  vx: number[];
+  vy: number[];
+  vz: number[];
+  next: number;
+  emit: number;
+  origin: THREE.Vector3;
+}
+
 interface ResetAnim {
   fromPos: THREE.Vector3;
   toPos: THREE.Vector3;
@@ -407,6 +751,10 @@ interface ResetAnim {
   toTarget: THREE.Vector3;
   t0: number;
   dur: number;
+}
+
+interface TourAnim extends ResetAnim {
+  stop: number;
 }
 
 export interface YardSceneOptions {
@@ -434,6 +782,8 @@ export class YardScene {
   private selectedId: string | null = null;
   private routeLayer = new THREE.Group();
   private resetAnim: ResetAnim | null = null;
+  private tourAnim: TourAnim | null = null;
+  private tourActive = false;
   private chargeBeaconMats = new Map<string, THREE.MeshStandardMaterial>();
   private chargeStationPos = new Map<string, THREE.Vector3>();
   private themeMats: { mat: THREE.MeshStandardMaterial | THREE.MeshBasicMaterial; light: number; dark: number }[] = [];
@@ -443,18 +793,49 @@ export class YardScene {
   private fadeLabels: THREE.Sprite[] = [];
   private quayBooms: THREE.Mesh[] = [];
   private quayTrolleys: THREE.Mesh[] = [];
-  private quayHooks: THREE.Mesh[] = [];
   private quayHookCables: THREE.Mesh[] = [];
   private quayLoadContainers: THREE.Mesh[] = [];
+  private quaySpreaders: THREE.Group[] = [];
+  private quayGroups: THREE.Group[] = [];
+  private quayGantry: { offset: number; from: number; target: number; t0: number; dur: number; nextMove: number }[] = [];
+  private quayCarrying: boolean[] = [];
+  private quayPrevPhase: number[] = [];
+  private darkTheme = true;
+  /* Night-only light fixtures: emissive heads / windows toggled by setTheme. */
+  private streetLampMat: THREE.MeshStandardMaterial | null = null;
+  private gatehouseWinMat: THREE.MeshStandardMaterial | null = null;
+  private tugNavMat: THREE.MeshStandardMaterial | null = null;
+  private shipNameMats: THREE.MeshStandardMaterial[] = [];
+  private quayDeckStacks: { count: number; meshes: THREE.Mesh[]; baseX: number; baseY: number; baseZ: number }[] = [];
+  private quayShoreStacks: { count: number; meshes: THREE.Mesh[]; baseX: number; baseY: number; baseZ: number }[] = [];
   private ship: THREE.Group | null = null;
   private craneBeaconMats: THREE.MeshStandardMaterial[] = [];
   private tugboat: THREE.Group | null = null;
+  /* Working-crane hot rings (ground ring under a QC while it carries). */
+  private quayHotRings: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }[] = [];
+  /* Foam wakes / hull waterlines (share one material each per vessel). */
+  private tugFoamMat: THREE.MeshBasicMaterial | null = null;
+  private shipFoamMat: THREE.MeshBasicMaterial | null = null;
+  private tugFoamMeshes: THREE.Mesh[] = [];
+  private shipFoamMeshes: THREE.Mesh[] = [];
   private onHoverAgv: ((id: string | null) => void) | null;
+
+  /* Task bookkeeping for AGV container loads + lane accumulation. */
+  private tasksById = new Map<string, { pickup: string; dropoff: string }>();
+  private laneStacks = new Map<string, THREE.Mesh[]>();
+  private stackPool: THREE.Mesh[] = [];
+  private stackPoolMats: THREE.MeshStandardMaterial[] = [];
+
+  /* Pickup / dropoff markers for the selected AGV's task. */
+  private taskMarkers: THREE.Group | null = null;
+  private taskMarkerMats: THREE.MeshStandardMaterial[] = [];
+  private taskMarkerGlobes: THREE.Mesh[] = [];
 
   /* Post-processing (selective bloom). */
   private composer: EffectComposer | null = null;
   private bloomComposer: EffectComposer | null = null;
   private bloomPass: UnrealBloomPass | null = null;
+  private cinematicPass: ShaderPass | null = null;
   private glowMats = new Set<THREE.MeshStandardMaterial>();
   private bloomEnabled = false;
 
@@ -468,15 +849,49 @@ export class YardScene {
   private chargers = new Map<string, ChargerFx>();
   private pulseRings: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; t: number; active: boolean }[] = [];
   private selectionBeam: THREE.Group | null = null;
+  private beamConeMat: THREE.MeshBasicMaterial | null = null;
+  private beamDiskMat: THREE.MeshBasicMaterial | null = null;
+  /* Radar scan sweep + night starfield + recurring focus pulse. */
+  private scanRing: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial } | null = null;
+  /* Fading tech grid laid over the yard floor (radial fade from center). */
+  private gridShaderMat: THREE.ShaderMaterial | null = null;
+  /* Atmosphere FX: ship smoke. */
+  private smokeFx: SmokeFx | null = null;
+  private starsMat: THREE.PointsMaterial | null = null;
+  private focusPulseAt = 0;
   private wasMoving = new Map<string, boolean>();
   private trailBg = new THREE.Color(0xeaf2fb);
   private sunDir = new THREE.Vector3(-200, 900, 370).normalize();
+  /* Sun god-rays (sky fan + raking yard shafts), sun glow, drifting dust. */
+  private sunRays: THREE.Mesh[] = [];
+  private yardRays: THREE.Mesh[] = [];
+  private sunGlowMat: THREE.SpriteMaterial | null = null;
+  /* Idle camera drift: the rig slowly pans once the operator stops touching it. */
+  private lastInput = 0;
+  private driftSeed = Math.random() * Math.PI * 2;
+
+  /* Clamped scene clock: freezes when the tab is hidden and never jumps on
+   * resume, so the tour / reset animations stay smooth. */
+  private now = 0;
+  /* Day/night sky crossfade (0 = day, 1 = night). Sky colors track the
+   * dashboard canvas (--color-canvas dark: #0b1424). */
+  private skyNight = 0;
+  private skyNightTarget = 0;
+  private skyMat: THREE.ShaderMaterial | null = null;
+  private skySunDir = this.sunDir.clone();
+  private skyTop = new THREE.Color(0x0b1424);
+  private skyHorizon = new THREE.Color(0x0b1424);
+  private envScene: THREE.Scene | null = null;
+  private envTex: THREE.Texture | null = null;
+  private waterDay = [new THREE.Color(0x2f6fb8), new THREE.Color(0x7fb4e8)];
+  private waterNight = [new THREE.Color(0x0d1b33), new THREE.Color(0x1f3b63)];
   private ambientLight: THREE.AmbientLight | null = null;
   private hemiLight: THREE.HemisphereLight | null = null;
   private sunLight: THREE.DirectionalLight | null = null;
   private pmrem: THREE.PMREMGenerator | null = null;
   private waterUniforms: {
     uTime: { value: number };
+    uNight: { value: number };
     uDeep: { value: THREE.Color };
     uShallow: { value: THREE.Color };
     uSunDir: { value: THREE.Vector3 };
@@ -498,7 +913,7 @@ export class YardScene {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(width, height, false);
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     const canvas = this.renderer.domElement;
     canvas.style.display = "block";
     canvas.style.width = "100%";
@@ -546,10 +961,18 @@ export class YardScene {
     this.buildBlocks();
     this.buildCranes();
     this.buildShip();
+    this.buildFoam();
     this.buildFacilities();
     this.buildFence();
     this.buildYardContainers();
+    this.buildContactShadows();
+    this.buildZoneDecals();
     this.buildPulseRings();
+    this.buildScanSweep();
+    this.buildTechGrid();
+    this.buildSmoke();
+    this.buildStars();
+    this.buildStars();
     this.buildPostProcessing();
     this.setTheme(true);
 
@@ -559,8 +982,25 @@ export class YardScene {
     canvas.addEventListener("pointerdown", this.handlePointerDown);
     canvas.addEventListener("pointermove", this.handlePointerMove);
     canvas.addEventListener("pointerleave", this.handlePointerLeave);
+    canvas.addEventListener("wheel", this.handleWheel, { passive: true });
+    document.addEventListener("visibilitychange", this.handleVisibility);
     this.animate();
   }
+
+  /* Pause the render loop while the tab is hidden. The delta clamp in
+   * animate() then prevents the big time-jump on return. */
+  private handleVisibility = (): void => {
+    if (document.hidden) {
+      cancelAnimationFrame(this.animId);
+    } else {
+      this.timer.update();
+      this.animId = requestAnimationFrame(this.animate);
+    }
+  };
+
+  private handleWheel = (): void => {
+    this.lastInput = this.now;
+  };
 
   /* ---------------------------------------------------------------- */
   /* Public API                                                         */
@@ -571,23 +1011,42 @@ export class YardScene {
   }
 
   setTheme(dark: boolean): void {
+    this.darkTheme = dark;
+    this.skyNightTarget = dark ? 1 : 0;
+    /* Viewport background blends with the page canvas (#0b1424 dark / #eef4fb light). */
+    const canvas = dark ? 0x0b1424 : 0xeef4fb;
+    if (this.scene.background instanceof THREE.Color) this.scene.background.setHex(canvas);
+    if (this.scene.fog instanceof THREE.Fog) this.scene.fog.color.setHex(canvas);
+    this.skyTop.setHex(canvas);
+    this.skyHorizon.setHex(canvas);
+    this.refreshEnvironment();
     if (dark) {
-      this.scene.background = new THREE.Color(0x0b1424);
-      if (this.scene.fog instanceof THREE.Fog) this.scene.fog.color.setHex(0x0b1424);
       this.applyLighting(dark);
-      this.renderer.toneMappingExposure = 1.08;
+      this.renderer.toneMappingExposure = 0.97;
       if (this.bloomPass) this.bloomPass.strength = 0.85;
     } else {
-      this.scene.background = new THREE.Color(0xcdd9ec);
-      if (this.scene.fog instanceof THREE.Fog) this.scene.fog.color.setHex(0xcdd9ec);
       this.applyLighting(dark);
       this.renderer.toneMappingExposure = 1.0;
       if (this.bloomPass) this.bloomPass.strength = 0.45;
     }
     for (const t of this.themeMats) t.mat.color.setHex(dark ? t.dark : t.light);
-    if (this.waterUniforms) {
-      this.waterUniforms.uDeep.value.setHex(dark ? 0x0d1b33 : 0x2f6fb8);
-      this.waterUniforms.uShallow.value.setHex(dark ? 0x1f3b63 : 0x7fb4e8);
+    /* Street lamps and lit windows are night-only: off in daylight. */
+    if (this.streetLampMat) {
+      this.streetLampMat.color.setHex(dark ? 0xfff2d0 : 0x33404f);
+      this.streetLampMat.emissiveIntensity = dark ? 1.6 : 0;
+    }
+    if (this.gatehouseWinMat) {
+      this.gatehouseWinMat.color.setHex(dark ? 0xfff2d0 : 0x9fb0c4);
+      this.gatehouseWinMat.emissiveIntensity = dark ? 1.2 : 0;
+    }
+    if (this.tugNavMat) this.tugNavMat.emissiveIntensity = dark ? 1.4 : 0.03;
+    for (const mat of this.shipNameMats) mat.emissiveIntensity = dark ? 0.35 : 0.1;
+    if (this.scanRing) {
+      this.scanRing.mat.blending = dark ? THREE.AdditiveBlending : THREE.NormalBlending;
+      this.scanRing.mat.needsUpdate = true;
+    }
+    if (this.gridShaderMat) {
+      this.gridShaderMat.uniforms.uOpacity.value = dark ? 0.22 : 0.1;
     }
     this.trailBg.setHex(dark ? 0x16283f : 0xeaf2fb);
     for (const node of this.agvs.values()) {
@@ -598,22 +1057,23 @@ export class YardScene {
   private applyLighting(dark: boolean): void {
     if (this.ambientLight) {
       this.ambientLight.color.setHex(0xffffff);
-      this.ambientLight.intensity = dark ? 0.55 : 0.35;
+      this.ambientLight.intensity = dark ? 0.38 : 0.35;
     }
     if (this.hemiLight) {
       this.hemiLight.color.setHex(dark ? 0x93a7c4 : 0xffffff);
       this.hemiLight.groundColor.setHex(dark ? 0x17202e : 0x8ea4bd);
-      this.hemiLight.intensity = dark ? 0.5 : 0.35;
+      this.hemiLight.intensity = dark ? 0.34 : 0.35;
     }
     if (this.sunLight) {
       this.sunLight.color.setHex(dark ? 0xfff0d6 : 0xfff4e0);
-      this.sunLight.intensity = dark ? 1.5 : 1.05;
+      this.sunLight.intensity = dark ? 1.3 : 1.05;
     }
-    this.scene.environmentIntensity = dark ? 0.8 : 0.45;
+    this.scene.environmentIntensity = dark ? 0.6 : 0.45;
   }
 
   setFleet(motion: Map<string, AgvMotionState>): void {
     this.accentColor.set(this.readAccentColor());
+    this.syncAccentFx();
     const seen = new Set<string>();
 
     interface CraneInfo { world: THREE.Vector3; dir: THREE.Vector3; }
@@ -696,6 +1156,9 @@ export class YardScene {
         this.updateRoute(node, state.path);
         node.routeKey = key;
       }
+
+      node.currentTaskId = state.agv.current_task_id;
+      this.updateAgvLoad(node, state);
 
       if (state.agv.charging_station_destination) {
         if (state.agv.status === "charging") occupiedStations.add(state.agv.charging_station_destination);
@@ -797,12 +1260,14 @@ export class YardScene {
   }
 
   resetView(): void {
+    this.tourActive = false;
+    this.tourAnim = null;
     this.resetAnim = {
       fromPos: this.camera.position.clone(),
       toPos: defaultCameraPosition(),
       fromTarget: this.controls.target.clone(),
       toTarget: DEFAULT_TARGET.clone(),
-      t0: this.timer.getElapsed(),
+      t0: this.now,
       dur: 0.5,
     };
     this.controls.enabled = false;
@@ -818,6 +1283,8 @@ export class YardScene {
 
   /** Animate the camera to frame a vehicle (or reset when id is null). */
   focusAgv(id: string | null): void {
+    this.tourActive = false;
+    this.tourAnim = null;
     const node = id ? this.agvs.get(id) : undefined;
     const toTarget = node ? node.group.position.clone() : DEFAULT_TARGET.clone();
     toTarget.y = 0;
@@ -829,10 +1296,49 @@ export class YardScene {
       toPos: toTarget.clone().add(dir),
       fromTarget: this.controls.target.clone(),
       toTarget,
-      t0: this.timer.getElapsed(),
+      t0: this.now,
       dur: 0.55,
     };
     this.controls.enabled = false;
+  }
+
+  /** Toggle the guided facility tour. Returns the new state. */
+  toggleTour(): boolean {
+    if (this.tourActive) {
+      this.tourActive = false;
+      this.tourAnim = null;
+      this.controls.enabled = true;
+      return false;
+    }
+    this.resetAnim = null;
+    this.tourActive = true;
+    this.tourAnim = {
+      fromPos: this.camera.position.clone(),
+      toPos: TOUR_STOPS[0].pos.clone(),
+      fromTarget: this.controls.target.clone(),
+      toTarget: TOUR_STOPS[0].target.clone(),
+      t0: this.now,
+      dur: TOUR_STOPS[0].dwell,
+      stop: 0,
+    };
+    this.controls.enabled = false;
+    return true;
+  }
+
+  /* Advance to the next tour stop; the tour loops until toggled off. */
+  private advanceTour(): void {
+    const anim = this.tourAnim;
+    const next = ((anim ? anim.stop : -1) + 1) % TOUR_STOPS.length;
+    const stop = TOUR_STOPS[next];
+    this.tourAnim = {
+      fromPos: (anim ? anim.toPos : this.camera.position).clone(),
+      toPos: stop.pos.clone(),
+      fromTarget: (anim ? anim.toTarget : this.controls.target).clone(),
+      toTarget: stop.target.clone(),
+      t0: this.now,
+      dur: stop.dwell,
+      stop: next,
+    };
   }
 
   /** Toggle slow auto-rotation of the camera. Returns the new state. */
@@ -858,7 +1364,7 @@ export class YardScene {
     const sun = new THREE.DirectionalLight(0xffffff, 1.9);
     sun.position.set(300, 900, 650);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.mapSize.set(4096, 4096);
     sun.shadow.camera.left = -700;
     sun.shadow.camera.right = 700;
     sun.shadow.camera.top = 700;
@@ -871,9 +1377,31 @@ export class YardScene {
     this.scene.add(sun.target);
     this.sunLight = sun;
 
-    /* PBR environment reflections (no external assets). */
+    /* PBR environment reflections are baked from the sky dome itself (no
+     * external assets): see refreshEnvironment() once the sky material exists. */
     this.pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = this.pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  }
+
+  /** Bake the sky dome into a PMREM environment so PBR materials pick up
+   *  reflections that match the current sky (and re-bake on theme change). */
+  private refreshEnvironment(): void {
+    if (!this.pmrem || !this.skyMat) return;
+    if (!this.envScene) {
+      this.envScene = new THREE.Scene();
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(4000, 32, 16), this.skyMat);
+      dome.renderOrder = -1;
+      this.envScene.add(dome);
+    }
+    /* The sky shader lerps uNight each frame; bake at the settled target so a
+     * theme switch isn't captured mid-transition. */
+    const uNight = this.skyMat.uniforms.uNight as { value: number };
+    const prevNight = uNight.value;
+    uNight.value = this.skyNightTarget;
+    const tex = this.pmrem.fromScene(this.envScene, 0.04, 0.1, 5000).texture;
+    uNight.value = prevNight;
+    if (this.envTex) this.envTex.dispose();
+    this.envTex = tex;
+    this.scene.environment = tex;
   }
 
   private buildGround(): void {
@@ -886,6 +1414,17 @@ export class YardScene {
     ground.position.copy(DEFAULT_TARGET);
     ground.receiveShadow = true;
     this.scene.add(ground);
+
+    /* Vast ground-colored apron underneath everything: it runs past the yard
+     * and the sea plane so no platform edge is ever visible — the distant
+     * parts fade into fog instead of ending at a crisp rectangle. */
+    const edgeMat = new THREE.MeshStandardMaterial({ color: COLORS.ground, roughness: 1 });
+    this.themeMats.push({ mat: edgeMat, light: COLORS.ground, dark: COLORS_DARK.ground });
+    const edge = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000), edgeMat);
+    edge.rotation.x = -Math.PI / 2;
+    edge.position.set(500, -0.02, 280);
+    edge.receiveShadow = true;
+    this.scene.add(edge);
   }
 
   private buildRoads(): void {
@@ -949,6 +1488,8 @@ export class YardScene {
     addDiagonal(800, 520, 850, 460, 5, roadMat);
     addDiagonal(880, 520, 950, 460, 5, roadMat);
     addDiagonal(960, 520, 950, 460, 5, roadMat);
+    /* Charge-4 sits directly below S-1 (same x=150): straight stub to the apron. */
+    addBand(4, 30, 150, 475, roadMat);
 
     const laneMat = new THREE.MeshBasicMaterial({ color: COLORS.roadStroke });
     this.themeMats.push({ mat: laneMat, light: COLORS.roadStroke, dark: COLORS_DARK.roadStroke });
@@ -975,6 +1516,7 @@ export class YardScene {
       roughness: 0.4,
     });
     this.glowMats.add(headMat);
+    this.streetLampMat = headMat;
 
     const poleGeo = new THREE.CylinderGeometry(0.45, 0.6, 12, 10);
     const headGeo = new THREE.BoxGeometry(3.4, 0.9, 1.1);
@@ -1003,11 +1545,32 @@ export class YardScene {
   }
 
   private buildEnvironment(): void {
+    /* Sky dome: day/night gradient crossfaded in the animate loop. Sits just
+     * past the far fog plane so the horizon stays visible. */
+    const skyMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uNight: { value: 0 },
+        uSunDir: { value: this.skySunDir },
+        uTop: { value: this.skyTop },
+        uHorizon: { value: this.skyHorizon },
+      },
+      vertexShader: SKY_VERT,
+      fragmentShader: SKY_FRAG,
+      side: THREE.BackSide,
+      depthWrite: false,
+    });
+    const sky = new THREE.Mesh(new THREE.SphereGeometry(4000, 32, 16), skyMat);
+    sky.renderOrder = -1;
+    this.scene.add(sky);
+    this.skyMat = skyMat;
+    this.refreshEnvironment();
+
     /* Sea beyond the quay apron (animated wave shader). */
-    const waterGeo = new THREE.PlaneGeometry(1060, 220, 80, 20);
+    const waterGeo = new THREE.PlaneGeometry(1060, 220, 160, 40);
     waterGeo.rotateX(-Math.PI / 2);
     this.waterUniforms = {
       uTime: { value: 0 },
+      uNight: { value: 0 },
       uDeep: { value: new THREE.Color(0x2f6fb8) },
       uShallow: { value: new THREE.Color(0x7fb4e8) },
       uSunDir: { value: this.sunDir.clone() },
@@ -1042,6 +1605,90 @@ export class YardScene {
       bollard.position.set(bx, 1.1, 17);
       bollard.castShadow = true;
       this.scene.add(bollard);
+    }
+
+    this.buildSunGlow();
+    this.buildSunRays();
+    this.buildYardRays();
+  }
+
+  /* Warm sun sprite at the sky-dome direction, fading out at night. */
+  private buildSunGlow(): void {
+    const mat = new THREE.SpriteMaterial({
+      map: makeGlowTexture(),
+      transparent: true,
+      opacity: 0,
+      depthTest: false,
+      depthWrite: false,
+      fog: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const sprite = new THREE.Sprite(mat);
+    sprite.position.copy(this.skySunDir).multiplyScalar(3900);
+    sprite.scale.setScalar(1700);
+    sprite.renderOrder = 1;
+    this.scene.add(sprite);
+    this.sunGlowMat = mat;
+  }
+
+  /* Volumetric god-rays fanning out from the sun across the sky dome. */
+  private buildSunRays(): void {
+    const tex = makeGlowTexture();
+    const geo = new THREE.PlaneGeometry(1, 1);
+    const sunPos = this.skySunDir.clone().multiplyScalar(3900);
+    const up = new THREE.Vector3(0, 1, 0);
+    const perp1 = new THREE.Vector3().crossVectors(this.skySunDir, up).normalize();
+    const perp2 = new THREE.Vector3().crossVectors(this.skySunDir, perp1).normalize();
+    for (let i = 0; i < 6; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        map: tex,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        fog: false,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      const theta = (i / 5) * Math.PI;
+      const spread = new THREE.Vector3()
+        .copy(perp1).multiplyScalar(Math.cos(theta))
+        .addScaledVector(perp2, Math.sin(theta))
+        .multiplyScalar(520);
+      mesh.position.copy(sunPos).add(spread).addScaledVector(this.skySunDir, -450 - i * 110);
+      mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), this.skySunDir.clone().negate());
+      mesh.scale.set(150, 1750, 1);
+      this.scene.add(mesh);
+      this.sunRays.push(mesh);
+    }
+  }
+
+  /* Low raking light shafts sweeping across the yard from the sun's side. */
+  private buildYardRays(): void {
+    const tex = makeGlowTexture();
+    const geo = new THREE.PlaneGeometry(1, 1);
+    const rays: { x: number; y: number; z: number; ry: number; phase: number }[] = [
+      { x: 410, y: 150, z: 300, ry: -0.55, phase: 0 },
+      { x: 630, y: 195, z: 215, ry: 0.75, phase: 2.4 },
+    ];
+    for (const r of rays) {
+      const mat = new THREE.MeshBasicMaterial({
+        map: tex,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        fog: false,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(r.x, r.y, r.z);
+      mesh.rotation.set(-0.32, r.ry, 0);
+      mesh.scale.set(820, 230, 1);
+      mesh.userData.baseX = r.x;
+      mesh.userData.phase = r.phase;
+      this.scene.add(mesh);
+      this.yardRays.push(mesh);
     }
   }
 
@@ -1110,6 +1757,7 @@ export class YardScene {
     nav.position.set(4, 8.2, 0);
     nav.layers.enable(1);
     this.glowMats.add(lightMat);
+    this.tugNavMat = lightMat;
     tug.add(nav);
 
     tug.position.set(180, 0, -140);
@@ -1209,41 +1857,85 @@ export class YardScene {
       addBox(5, 54, 5, -14, 31, 0, dark);
       addBox(5, 54, 5, 14, 31, 0, dark);
       addBox(64, 7, 9, 0, 60, 0, mid);
-      const boom = addBox(100, 5, 5, 0, 50, QC_BOOM_Z, mid);
+      /* Angled boom spanning deck (over ship) ↔ shore set (over the apron) so
+       * the trolley sweeps in both x and z — a true two-axis QC transfer. */
+      const deckPt = new THREE.Vector3(QC_DECK_X, 50, QC_BOOM_Z);
+      const shorePt = new THREE.Vector3(QC_SHORE_X, 50, QC_SHORE_Z);
+      const boom = addBox(deckPt.distanceTo(shorePt), 5, 5, 0, 50, 0, mid);
+      boom.position.set((deckPt.x + shorePt.x) / 2, 50, (deckPt.z + shorePt.z) / 2);
+      boom.rotation.y = Math.atan2(-(shorePt.z - deckPt.z), shorePt.x - deckPt.x);
       this.quayBooms.push(boom);
 
-      /* Container trolley + spreader hook riding the boom (over the ship). */
+      /* Container trolley + spreader riding the boom. */
       const trolleyMat = new THREE.MeshStandardMaterial({ color: COLORS.craneMid, roughness: 0.7 });
       const trolley = new THREE.Mesh(new THREE.BoxGeometry(7, 3.5, 5), trolleyMat);
-      trolley.position.set(0, 51.5, QC_BOOM_Z);
+      trolley.position.set(0, 51.5, 0);
       trolley.castShadow = true;
       group.add(trolley);
-      const hookMat = new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.5, metalness: 0.4 });
-      const hook = new THREE.Mesh(CRANE_HOOK_GEO, hookMat);
-      hook.position.set(0, 38, QC_BOOM_Z);
-      hook.castShadow = true;
-      group.add(hook);
+
+      const spreaderMat = new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.5, metalness: 0.4 });
+      const spreader = new THREE.Group();
+      const spreaderFrame = new THREE.Mesh(new THREE.BoxGeometry(7.5, 1.4, 6.5), spreaderMat);
+      spreaderFrame.castShadow = true;
+      spreader.add(spreaderFrame);
+      for (const [px, pz] of [[-3.4, -2.9], [3.4, -2.9], [-3.4, 2.9], [3.4, 2.9]] as const) {
+        const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 2.6, 10), spreaderMat);
+        pin.position.set(px, -1.6, pz);
+        pin.castShadow = true;
+        spreader.add(pin);
+      }
+      group.add(spreader);
+
       const hookCable = new THREE.Mesh(
         CRANE_CABLE_GEO,
         new THREE.MeshBasicMaterial({ color: 0x0f2744, transparent: true, opacity: 0.85 })
       );
-      hookCable.position.set(0, 43, QC_BOOM_Z);
       group.add(hookCable);
-      this.quayTrolleys.push(trolley);
-      this.quayHooks.push(hook);
-      this.quayHookCables.push(hookCable);
 
-      /* Container prop the hook carries through the load cycle. */
+      /* Container the spreader carries; hangs below it and sways with it. */
       const loadBoxMat = new THREE.MeshStandardMaterial({
         map: makeContainerTexture(),
         color: CONTAINER_COLORS[i % CONTAINER_COLORS.length],
         roughness: 0.8,
       });
       const loadBox = new THREE.Mesh(QC_BOX_GEO, loadBoxMat);
+      loadBox.position.y = -3.5;
       loadBox.castShadow = true;
       loadBox.visible = false;
-      group.add(loadBox);
+      spreader.add(loadBox);
+
+      this.quayTrolleys.push(trolley);
+      this.quaySpreaders.push(spreader);
+      this.quayHookCables.push(hookCable);
       this.quayLoadContainers.push(loadBox);
+
+      /* Working-crane hot ring: accents the shore set slot while carrying. */
+      const hotRingMat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(this.readAccentColor()),
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const hotRing = new THREE.Mesh(new THREE.RingGeometry(6, 7.5, 48), hotRingMat);
+      hotRing.rotation.x = -Math.PI / 2;
+      hotRing.position.set(QC_SHORE_X, 0.15, QC_SHORE_Z);
+      hotRing.visible = false;
+      group.add(hotRing);
+      this.quayHotRings.push({ mesh: hotRing, mat: hotRingMat });
+
+      /* Grounded transfer stacks: deck-slot (bobbing with the ship) and
+       * shore-slot (on the apron at the AGV set position). Seeded 2 / 1. */
+      const deckStack = { count: 0, meshes: [] as THREE.Mesh[], baseX: qx + QC_DECK_X, baseY: 12.5, baseZ: 40 + QC_BOOM_Z };
+      const shoreStack = { count: 0, meshes: [] as THREE.Mesh[], baseX: qx + QC_SHORE_X, baseY: 1.5, baseZ: 40 + QC_SHORE_Z };
+      for (let l = 0; l < 2; l++) this.pushQcStack(deckStack, QC_STACK_MAX);
+      this.pushQcStack(shoreStack, QC_STACK_MAX);
+      this.quayDeckStacks.push(deckStack);
+      this.quayShoreStacks.push(shoreStack);
+      this.quayCarrying.push(false);
+      this.quayPrevPhase.push(-1);
+      this.quayGroups.push(group);
+      this.quayGantry.push({ offset: 0, from: 0, target: 0, t0: 0, dur: 0, nextMove: 6 + i * 11 });
 
       const cab = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.2, 8, 20), light);
       cab.position.set(16, 62, 0);
@@ -1309,7 +2001,12 @@ export class YardScene {
         ship.add(box);
       }
     };
+    /* Leave a clear band where the quay cranes reach onto the deck so their
+     * grounded transfer stacks don't fight the ship's own deck stacks. The
+     * band covers the full gantry travel range (bay-pitch multiples). */
+    const craneDeckXs = CRANE_XS.map((qx) => qx + QC_DECK_X - 505);
     for (let x = -320; x <= 320; x += 40) {
+      if (craneDeckXs.some((cdx) => Math.abs(x - cdx) < 14 + QC_GANTRY_RANGE)) continue;
       const h = ((x / 40) % 3) === 0 ? 2 : 1;
       placeStack(x, -6, h);
       placeStack(x, 8, 1);
@@ -1338,6 +2035,7 @@ export class YardScene {
       emissiveIntensity: 0.35,
       roughness: 0.5,
     });
+    this.shipNameMats.push(nameMat);
     for (const nz of [15.05, -15.05]) {
       const namePlate = new THREE.Mesh(new THREE.PlaneGeometry(220, 26), nameMat);
       namePlate.position.set(300, 5.5, nz);
@@ -1347,6 +2045,63 @@ export class YardScene {
 
     this.scene.add(ship);
     this.ship = ship;
+  }
+
+  /* Foam wakes + hull waterlines: children of the vessel groups so they drift
+   * and bob with the hulls. Additive, so they glow on the dark night water. */
+  private buildFoam(): void {
+    const tex = makeFoamTexture();
+    this.tugFoamMat = new THREE.MeshBasicMaterial({
+      map: tex,
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.4,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.shipFoamMat = new THREE.MeshBasicMaterial({
+      map: tex,
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.3,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+
+    if (this.tugboat) {
+      const wakeGeo = new THREE.PlaneGeometry(4.6, 15);
+      for (const side of [-1, 1]) {
+        const wake = new THREE.Mesh(wakeGeo, this.tugFoamMat);
+        wake.rotation.x = -Math.PI / 2;
+        wake.rotation.z = side * 0.24;
+        wake.position.set(side * 2.1, 0.32, -10);
+        wake.userData.phase = side * 0.7;
+        this.tugboat.add(wake);
+        this.tugFoamMeshes.push(wake);
+      }
+      const bow = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 5), this.tugFoamMat);
+      bow.rotation.x = -Math.PI / 2;
+      bow.position.set(0, 0.32, 3.6);
+      this.tugboat.add(bow);
+      this.tugFoamMeshes.push(bow);
+    }
+
+    if (this.ship) {
+      const sideGeo = new THREE.PlaneGeometry(690, 3.6);
+      for (const side of [-1, 1]) {
+        const line = new THREE.Mesh(sideGeo, this.shipFoamMat);
+        line.rotation.x = -Math.PI / 2;
+        line.position.set(0, 0.28, side * 15.8);
+        this.ship.add(line);
+        this.shipFoamMeshes.push(line);
+      }
+      const bowGeo = new THREE.PlaneGeometry(34, 15);
+      const bow = new THREE.Mesh(bowGeo, this.shipFoamMat);
+      bow.rotation.x = -Math.PI / 2;
+      bow.position.set(391, 0.34, 0);
+      this.ship.add(bow);
+      this.shipFoamMeshes.push(bow);
+    }
   }
 
   private buildFacilities(): void {
@@ -1425,30 +2180,94 @@ export class YardScene {
   private buildYardContainers(): void {
     /* The yard facility is a raised platform (top at y=5); sit stacks on it. */
     const yardMat = new THREE.MeshStandardMaterial({ map: makeContainerTexture(), color: 0xffffff, roughness: 0.8 });
+    const boxGeo = new THREE.BoxGeometry(12, 7, 20);
+    const matrix = new THREE.Matrix4();
+    const color = new THREE.Color();
+
+    const yard = new THREE.InstancedMesh(boxGeo, yardMat, YARD_CONTAINERS.length * 2);
+    let index = 0;
     for (const c of YARD_CONTAINERS) {
       for (let l = 0; l < 2; l++) {
-        const mesh = new THREE.Mesh(new THREE.BoxGeometry(12, 7, 20), yardMat);
-        mesh.position.set(c.x, 5 + 3.5 + l * 7, c.y);
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
-        this.scene.add(mesh);
+        matrix.setPosition(c.x, 5 + 3.5 + l * 7, c.y);
+        yard.setMatrixAt(index++, matrix);
       }
     }
+    yard.instanceMatrix.needsUpdate = true;
+    yard.castShadow = true;
+    yard.receiveShadow = true;
+    this.scene.add(yard);
 
     /* Loose stacks on open apron ground (bottom at y=0), clear of all roads. */
-    const scatterMats = CONTAINER_COLORS.map(
-      (c) => new THREE.MeshStandardMaterial({ map: makeContainerTexture(), color: c, roughness: 0.8 })
-    );
+    const scatterTotal = SCATTERED_CONTAINERS.reduce((sum, _, i) => sum + 1 + (i % 2), 0);
+    const scatterMat = new THREE.MeshStandardMaterial({ map: makeContainerTexture(), color: 0xffffff, roughness: 0.8 });
+    const scatter = new THREE.InstancedMesh(boxGeo, scatterMat, scatterTotal);
+    index = 0;
     SCATTERED_CONTAINERS.forEach((c, i) => {
       const h = 1 + (i % 2);
       for (let l = 0; l < h; l++) {
-        const mesh = new THREE.Mesh(new THREE.BoxGeometry(12, 7, 20), scatterMats[(i + l) % scatterMats.length]);
-        mesh.position.set(c.x, 3.5 + l * 7, c.y);
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
-        this.scene.add(mesh);
+        matrix.setPosition(c.x, 3.5 + l * 7, c.y);
+        scatter.setMatrixAt(index, matrix);
+        scatter.setColorAt(index, color.setHex(CONTAINER_COLORS[(i + l) % CONTAINER_COLORS.length]));
+        index++;
       }
     });
+    scatter.instanceMatrix.needsUpdate = true;
+    if (scatter.instanceColor) scatter.instanceColor.needsUpdate = true;
+    scatter.castShadow = true;
+    scatter.receiveShadow = true;
+    this.scene.add(scatter);
+  }
+
+  /* Fake ambient occlusion: soft dark radial blobs grounded at the base of
+   * the big vertical structures, so they read as sitting in the scene rather
+   * than floating. One instanced quad; per-instance y matches the surface. */
+  private buildContactShadows(): void {
+    const spots: { x: number; z: number; r: number; s: number; y: number }[] = [];
+    for (const p of this.chargeStationPos.values()) spots.push({ x: p.x, z: p.z, r: 26, s: 0.5, y: 0.55 });
+    spots.push({ x: 50, z: 520, r: 34, s: 0.45, y: 0.55 });
+    spots.push({ x: 455, z: 513, r: 60, s: 0.35, y: 0.55 });
+    for (const c of SCATTERED_CONTAINERS) spots.push({ x: c.x, z: c.y, r: 17, s: 0.6, y: 0.05 });
+
+    const geo = new THREE.PlaneGeometry(1, 1);
+    geo.rotateX(-Math.PI / 2);
+    const mat = new THREE.MeshBasicMaterial({
+      map: makeGlowTexture(),
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+    });
+    const inst = new THREE.InstancedMesh(geo, mat, spots.length);
+    const m = new THREE.Matrix4();
+    const col = new THREE.Color();
+    spots.forEach((s, i) => {
+      m.makeScale(s.r * 2, 1, s.r * 2);
+      m.setPosition(s.x, s.y, s.z);
+      inst.setMatrixAt(i, m);
+      inst.setColorAt(i, col.setHex(0x0a1a30).multiplyScalar(s.s));
+    });
+    inst.instanceMatrix.needsUpdate = true;
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    this.scene.add(inst);
+  }
+
+  /* Painted charging-zone pads on the apron beneath each charge station. */
+  private buildZoneDecals(): void {
+    const tex = makePadTexture();
+    const mat = new THREE.MeshBasicMaterial({
+      map: tex,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+    });
+    this.themeMats.push({ mat, light: 0xffffff, dark: 0x66788f });
+    const geo = new THREE.PlaneGeometry(30, 22);
+    geo.rotateX(-Math.PI / 2);
+    for (const p of this.chargeStationPos.values()) {
+      const d = new THREE.Mesh(geo, mat);
+      d.position.set(p.x, 0.56, p.z);
+      this.scene.add(d);
+    }
   }
 
   /* Perimeter security fence around the facility + gatehouse at the gate. */
@@ -1504,6 +2323,7 @@ export class YardScene {
       roughness: 0.4,
     });
     this.glowMats.add(winMat);
+    this.gatehouseWinMat = winMat;
 
     const hut = new THREE.Mesh(new THREE.BoxGeometry(14, 6, 10), bodyMat);
     hut.position.set(12, 3, 545);
@@ -1527,9 +2347,10 @@ export class YardScene {
   /* ------------------------------------------------------------------ */
 
   private buildPulseRings(): void {
+    const accent = new THREE.Color(this.readAccentColor());
     for (let i = 0; i < 8; i++) {
       const mat = new THREE.MeshBasicMaterial({
-        color: this.accentColor.clone(),
+        color: accent.clone(),
         transparent: true,
         opacity: 0,
         depthWrite: false,
@@ -1546,7 +2367,7 @@ export class YardScene {
     /* Selection marker: soft cone of light over the selected vehicle. */
     const beam = new THREE.Group();
     const coneMat = new THREE.MeshBasicMaterial({
-      color: 0xfb923c,
+      color: accent.clone(),
       transparent: true,
       opacity: 0.09,
       depthWrite: false,
@@ -1556,7 +2377,7 @@ export class YardScene {
     const cone = new THREE.Mesh(new THREE.CylinderGeometry(2.5, 13, 120, 24, 1, true), coneMat);
     cone.position.y = 60;
     const diskMat = new THREE.MeshBasicMaterial({
-      color: 0xfb923c,
+      color: accent.clone(),
       transparent: true,
       opacity: 0.25,
       depthWrite: false,
@@ -1568,6 +2389,171 @@ export class YardScene {
     beam.visible = false;
     this.scene.add(beam);
     this.selectionBeam = beam;
+    this.beamConeMat = coneMat;
+    this.beamDiskMat = diskMat;
+  }
+
+  /* Control-room radar sweep: a broad ring that periodically washes over the
+   * whole yard, additive at night so it reads like a scan pulse. */
+  private buildScanSweep(): void {
+    const mat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(this.readAccentColor()),
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.NormalBlending,
+    });
+    const mesh = new THREE.Mesh(new THREE.RingGeometry(0.985, 1, 96), mat);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.set(500, 0.6, 280);
+    mesh.visible = false;
+    this.scene.add(mesh);
+    this.scanRing = { mesh, mat };
+  }
+
+  /* Fading tech grid laid over the yard floor. A custom shader draws the grid
+   * lines in world space and fades them out radially from the yard center, so
+   * the dark floor reads as an active monitoring surface instead of dead space. */
+  private buildTechGrid(): void {
+    const gridSize = 1120;
+    const geo = new THREE.PlaneGeometry(gridSize, gridSize);
+    geo.rotateX(-Math.PI / 2);
+
+    const mat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      side: THREE.DoubleSide,
+      uniforms: {
+        uColor: { value: new THREE.Color(this.readAccentColor()) },
+        uCenter: { value: DEFAULT_TARGET.clone() },
+        uCell: { value: 56.0 },
+        uMajorStep: { value: 4.0 },
+        uFadeRadius: { value: 520.0 },
+        uOpacity: { value: 0.18 },
+      },
+      vertexShader: /* glsl */ `
+        varying vec3 vWorld;
+        void main() {
+          vec4 w = modelMatrix * vec4(position, 1.0);
+          vWorld = w.xyz;
+          gl_Position = projectionMatrix * viewMatrix * w;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        #include <tonemapping_pars_fragment>
+        #include <colorspace_pars_fragment>
+        uniform vec3 uColor;
+        uniform vec3 uCenter;
+        uniform float uCell;
+        uniform float uMajorStep;
+        uniform float uFadeRadius;
+        uniform float uOpacity;
+        varying vec3 vWorld;
+
+        void main() {
+          vec2 p = vWorld.xz - uCenter.xz;
+          float dist = length(p);
+          float fade = 1.0 - smoothstep(uFadeRadius * 0.35, uFadeRadius, dist);
+
+          vec2 cell = p / uCell;
+          vec2 g = abs(fract(cell) - 0.5) / fwidth(cell);
+          float minor = 1.0 - min(min(g.x, g.y), 1.0);
+
+          vec2 majorCell = p / (uCell * uMajorStep);
+          vec2 gm = abs(fract(majorCell) - 0.5) / fwidth(majorCell);
+          float major = 1.0 - min(min(gm.x, gm.y), 1.0);
+
+          float line = max(minor * 0.5, major);
+          float alpha = line * fade * uOpacity;
+          vec3 col = uColor;
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
+      toneMapped: false,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(DEFAULT_TARGET.x, 0.06, DEFAULT_TARGET.z);
+    mesh.renderOrder = 1;
+    this.scene.add(mesh);
+    this.gridShaderMat = mat;
+  }
+
+  /* Ship funnel smoke: a pool of soft sprites that billow up, drift with the
+   * wind, and fade. The funnel sits at the stern superstructure top. */
+  private buildSmoke(): void {
+    const tex = makeGlowTexture();
+    const count = 24;
+    const fx: SmokeFx = {
+      sprites: [],
+      mats: [],
+      age: new Array(count).fill(Infinity),
+      life: new Array(count).fill(1),
+      vx: new Array(count).fill(0),
+      vy: new Array(count).fill(0),
+      vz: new Array(count).fill(0),
+      next: 0,
+      emit: 0,
+      origin: new THREE.Vector3(505 - 355, 12 + 42, 4),
+    };
+    for (let i = 0; i < count; i++) {
+      const mat = new THREE.SpriteMaterial({
+        map: tex,
+        color: 0xd8dee6,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        blending: THREE.NormalBlending,
+      });
+      const sprite = new THREE.Sprite(mat);
+      sprite.visible = false;
+      this.scene.add(sprite);
+      fx.sprites.push(sprite);
+      fx.mats.push(mat);
+    }
+    this.smokeFx = fx;
+  }
+
+  /* Re-tint every accent-driven FX when the theme accent changes. */
+  private syncAccentFx(): void {
+    const c = this.accentColor;
+    if (this.scanRing) this.scanRing.mat.color.copy(c);
+    for (const r of this.pulseRings) r.mat.color.copy(c);
+    if (this.beamConeMat) this.beamConeMat.color.copy(c);
+    if (this.beamDiskMat) this.beamDiskMat.color.copy(c);
+    if (this.gridShaderMat) this.gridShaderMat.uniforms.uColor.value.copy(c);
+  }
+
+  /* Night starfield inside the sky dome; fades in with the day/night crossfade. */
+  private buildStars(): void {
+    const count = 600;
+    const positions = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(THREE.MathUtils.randFloat(0, 1));
+      const r = 3400;
+      positions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      positions[i * 3 + 1] = r * Math.cos(phi);
+      positions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    const mat = new THREE.PointsMaterial({
+      color: 0xffffff,
+      size: 2.5,
+      sizeAttenuation: false,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      fog: false,
+    });
+    const points = new THREE.Points(geo, mat);
+    points.renderOrder = -1;
+    this.scene.add(points);
+    this.starsMat = mat;
   }
 
   private buildPostProcessing(): void {
@@ -1590,6 +2576,8 @@ export class YardScene {
       const addGlow = new ShaderPass(AddGlowShader);
       addGlow.uniforms.tGlow.value = this.bloomComposer.readBuffer.texture;
       this.composer.addPass(addGlow);
+      this.cinematicPass = new ShaderPass(CinematicShader);
+      this.composer.addPass(this.cinematicPass);
       this.composer.addPass(new OutputPass());
 
       this.bloomEnabled = true;
@@ -1732,6 +2720,8 @@ export class YardScene {
     const group = new THREE.Group();
     const isCrane = id.startsWith("CRANE-");
     let cableMesh: THREE.Mesh | null = null;
+    let loadMesh: THREE.Mesh | null = null;
+    let loadMatObj: THREE.MeshStandardMaterial | null = null;
     const wheels: THREE.Mesh[] = [];
     const wheelMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85 });
     const addWheels = (positions: readonly (readonly [number, number])[]) => {
@@ -1746,6 +2736,7 @@ export class YardScene {
     let brakeMat: THREE.MeshStandardMaterial | null = null;
     let blinkerLMat: THREE.MeshStandardMaterial | null = null;
     let blinkerRMat: THREE.MeshStandardMaterial | null = null;
+    let headMat: THREE.MeshStandardMaterial | null = null;
 
     const bodyMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.55, metalness: 0.2 });
     const body = new THREE.Mesh(isCrane ? CRANE_BODY_GEO : AGV_BODY_GEO, bodyMat);
@@ -1819,6 +2810,7 @@ export class YardScene {
       headlight.position.set(0, 3.1, 6.7);
       headlight.layers.enable(1);
       group.add(headlight);
+      headMat = headlightMat;
 
       brakeMat = new THREE.MeshStandardMaterial({
         color: 0x7f1d1d,
@@ -1848,6 +2840,19 @@ export class YardScene {
       blinkerR.position.set(2.9, 3.1, 6.7);
       blinkerR.layers.enable(1);
       group.add(blinkerL, blinkerR);
+
+      const loadMat = new THREE.MeshStandardMaterial({
+        color: CONTAINER_COLORS[id.charCodeAt(id.length - 1) % CONTAINER_COLORS.length],
+        map: makeContainerTexture(),
+        roughness: 0.8,
+      });
+      const load = new THREE.Mesh(AGV_LOAD_GEO, loadMat);
+      load.position.set(0, 6.5, 0);
+      load.castShadow = true;
+      load.visible = false;
+      group.add(load);
+      loadMesh = load;
+      loadMatObj = loadMat;
     }
 
     this.glowMats.add(bodyMat);
@@ -1899,9 +2904,15 @@ export class YardScene {
       brakeMat: isCrane ? null : brakeMat,
       blinkerLMat: isCrane ? null : blinkerLMat,
       blinkerRMat: isCrane ? null : blinkerRMat,
+      headMat: isCrane ? null : headMat,
       bead: null,
       beadMat: null,
       trail: null,
+      load: loadMesh,
+      loaded: false,
+      loadT0: 0,
+      loadMat: loadMatObj,
+      currentTaskId: null,
     };
   }
 
@@ -1953,7 +2964,7 @@ export class YardScene {
       const n = this.nodeMap.get(id);
       if (!n) continue;
       const p = toWorld(n.x, n.y);
-      points.push(new THREE.Vector3(p.x, 0.15, p.z));
+      points.push(new THREE.Vector3(p.x, 0.78, p.z));
     }
     if (points.length < 2) return;
     node.routePoints = points;
@@ -1975,14 +2986,7 @@ export class YardScene {
     node.bead.visible = false;
 
     const geometry = new THREE.BufferGeometry().setFromPoints(points);
-    const material = new THREE.LineDashedMaterial({
-      color: 0xb9cdea,
-      dashSize: 8,
-      gapSize: 5,
-      transparent: true,
-      opacity: 0.55,
-      depthWrite: false,
-    });
+    const material = makeRouteDashMaterial(0xb9cdea, 0.55);
     const line = new THREE.Line(geometry, material);
     line.computeLineDistances();
     this.routeLayer.add(line);
@@ -1990,7 +2994,7 @@ export class YardScene {
     node.routeMat = material;
   }
 
-  private swapRouteMaterial(node: AgvNode, mat: THREE.LineBasicMaterial | THREE.LineDashedMaterial): void {
+  private swapRouteMaterial(node: AgvNode, mat: THREE.LineBasicMaterial | THREE.ShaderMaterial): void {
     if (node.routeMat) node.routeMat.dispose();
     node.route!.material = mat;
     node.routeMat = mat;
@@ -1999,13 +3003,14 @@ export class YardScene {
   private refreshSelection(): void {
     const accent = this.readAccentColor();
     const accentColor = new THREE.Color(accent);
+    this.refreshTaskMarkers();
     for (const [id, node] of this.agvs) {
       const selected = id === this.selectedId;
       if (!node.route) continue;
       if (this.selectedId) {
         node.route.visible = selected;
         if (!selected) continue;
-        if (node.routeMat instanceof THREE.LineDashedMaterial) {
+        if (node.routeMat instanceof THREE.ShaderMaterial) {
           this.swapRouteMaterial(node, new THREE.LineBasicMaterial({
             color: accentColor,
             transparent: true,
@@ -2016,21 +3021,15 @@ export class YardScene {
           (node.routeMat as THREE.LineBasicMaterial).color.set(accentColor);
         }
       } else {
-        node.route.visible = true;
-        if (node.routeMat instanceof THREE.LineBasicMaterial) {
-          this.swapRouteMaterial(node, new THREE.LineDashedMaterial({
-            color: 0xb9cdea,
-            dashSize: 8,
-            gapSize: 5,
-            transparent: true,
-            opacity: 0.55,
-            depthWrite: false,
-          }));
+        /* No selection: keep the material dashed (ready for a future swap)
+         * but hide the line — routes only appear for a focused AGV. */
+        node.route.visible = false;
+        if (!(node.routeMat instanceof THREE.ShaderMaterial)) {
+          this.swapRouteMaterial(node, makeRouteDashMaterial(0xb9cdea, 0.55));
           node.route.computeLineDistances();
         } else {
-          const mat = node.routeMat!;
-          mat.color.set(0xb9cdea);
-          mat.opacity = 0.55;
+          node.routeMat.uniforms.uColor.value.set(0xb9cdea);
+          node.routeMat.uniforms.uOpacity.value = 0.55;
         }
       }
       if (node.bead) node.bead.visible = selected;
@@ -2133,6 +3132,12 @@ export class YardScene {
   /* ---------------------------------------------------------------- */
 
   private handlePointerDown = (event: PointerEvent): void => {
+    this.lastInput = this.now;
+    if (this.tourActive) {
+      this.tourActive = false;
+      this.tourAnim = null;
+      this.controls.enabled = true;
+    }
     if (event.button !== 0) return;
     const rect = this.renderer.domElement.getBoundingClientRect();
     const ndc = new THREE.Vector2(
@@ -2148,6 +3153,7 @@ export class YardScene {
   };
 
   private handlePointerMove = (event: PointerEvent): void => {
+    if (event.buttons > 0) this.lastInput = this.now;
     if (event.pointerType !== "mouse" || event.buttons > 0) return;
     const rect = this.renderer.domElement.getBoundingClientRect();
     const ndc = new THREE.Vector2(
@@ -2180,12 +3186,57 @@ export class YardScene {
     if (this.disposed) return;
     this.animId = requestAnimationFrame(this.animate);
     this.timer.update();
-    const delta = this.timer.getDelta();
-    const now = this.timer.getElapsed();
+    /* Clamp delta so a hidden-tab resume (or a slow frame) never teleports
+     * the wheels / bob / crane motion. */
+    const delta = Math.min(this.timer.getDelta(), 0.05);
+    this.now += delta;
+    const now = this.now;
+
+    /* Day/night sky crossfade: the sun glow and water ease toward the theme
+     * target. The background / fog / sky colors stay on --color-navy. */
+    this.skyNight += (this.skyNightTarget - this.skyNight) * Math.min(1, delta * 1.8);
+    if (this.skyMat) this.skyMat.uniforms.uNight.value = this.skyNight;
+    if (this.waterUniforms) {
+      this.waterUniforms.uNight.value = this.skyNight;
+      this.waterUniforms.uDeep.value.lerpColors(this.waterDay[0], this.waterNight[0], this.skyNight);
+      this.waterUniforms.uShallow.value.lerpColors(this.waterDay[1], this.waterNight[1], this.skyNight);
+    }
+
+    /* Starfield fades in with the night crossfade. */
+    if (this.starsMat) this.starsMat.opacity = this.skyNight * 0.85;
+
+    /* Sun FX: god-rays + glow are day-only and breathe slowly; the fan slowly
+     * rotates around the sun axis so the light never reads as static. */
+    const day = 1 - this.skyNight;
+    if (this.sunGlowMat) {
+      this.sunGlowMat.opacity = day * (0.42 + 0.1 * Math.sin(now * 0.5));
+    }
+    const breathe = (phase: number) => 0.5 + 0.5 * Math.sin(now * 0.35 + phase);
+    for (let i = 0; i < this.sunRays.length; i++) {
+      const m = this.sunRays[i].material as THREE.MeshBasicMaterial;
+      m.opacity = day * (0.12 + 0.05 * breathe(i * 1.9));
+    }
+    for (let i = 0; i < this.yardRays.length; i++) {
+      const m = this.yardRays[i];
+      const mat = m.material as THREE.MeshBasicMaterial;
+      const ph = m.userData.phase as number;
+      mat.opacity = day * (0.05 + 0.025 * breathe(ph));
+      m.position.x = (m.userData.baseX as number) + Math.sin(now * 0.09 + ph) * 34;
+    }
+
+    /* Time-dependent fog: denser at night, with a slow drift so the haze
+     * never reads as static. Pulled in so far rows visibly haze out and the
+     * yard reads with aerial perspective (igloo-style depth layering). */
+    if (this.scene.fog instanceof THREE.Fog) {
+      const drift = Math.sin(now * 0.12) * 60;
+      this.scene.fog.near = 1150 - this.skyNight * 320 + drift * 0.4;
+      this.scene.fog.far = 3300 - this.skyNight * 1250 + drift;
+    }
 
     for (const [id, node] of this.agvs) {
       const t = clamp((performance.now() - node.moveStart) / BROADCAST_MS, 0, 1);
-      node.group.position.lerpVectors(node.from, node.to, t);
+      const te = easeInOutCubic(t); /* accelerate / brake at each node leg */
+      node.group.position.lerpVectors(node.from, node.to, te);
       node.ring.rotation.z += delta * 2;
 
       /* Smoothly turn toward the travel heading (local +Z is forward). */
@@ -2212,6 +3263,7 @@ export class YardScene {
         node.blinkerLMat.emissiveIntensity = turning && diff > 0 ? level : 0;
         node.blinkerRMat.emissiveIntensity = turning && diff < 0 ? level : 0;
       }
+      if (node.headMat) node.headMat.emissiveIntensity = this.darkTheme ? 1.3 : 0;
 
       /* Departure pulse ring. */
       const wasMoving = this.wasMoving.get(id) ?? false;
@@ -2264,6 +3316,33 @@ export class YardScene {
           node.bead.position.y = 0.8;
         }
       }
+
+      /* Animated dashes: the dash pattern flows toward the destination so the
+       * route reads as motion rather than a static marker. */
+      if (node.routeMat instanceof THREE.ShaderMaterial) {
+        node.routeMat.uniforms.uDashOffset.value -= delta * 9;
+      }
+
+      /* Carried container: pop in/out with a quick rise + scale on change. */
+      if (node.load) {
+        const lt = (performance.now() - node.loadT0) / 300;
+        if (node.loaded && lt < 1) {
+          const k = easeInOutCubic(clamp(lt, 0, 1));
+          const s = 0.35 + 0.65 * k;
+          node.load.scale.set(s, s, s);
+          node.load.position.y = 6.5 + (1 - k) * 1.2;
+        } else {
+          node.load.scale.setScalar(1);
+          node.load.position.y = 6.5;
+        }
+      }
+    }
+
+    /* Task marker beacons bob gently so pickup/dropoff reads as living. */
+    for (let i = 0; i < this.taskMarkerGlobes.length; i++) {
+      const globe = this.taskMarkerGlobes[i];
+      globe.position.y = 6.5 + Math.sin(now * 2.4 + i * 1.7) * 0.6;
+      globe.rotation.y += delta * 1.4;
     }
 
     /* Selection / hover feedback (ring + emissive), owned by the frame loop so
@@ -2298,19 +3377,55 @@ export class YardScene {
       this.waterUniforms.uTime.value = now;
       this.waterUniforms.uCameraPos.value.copy(camPos);
     }
+    if (this.cinematicPass) this.cinematicPass.uniforms.uTime.value = now;
     const beaconPulse = 0.6 + 0.35 * Math.sin(now * 4);
     for (const st of this.chargingStations) {
       const mat = this.chargeBeaconMats.get(st);
-      if (mat) mat.emissiveIntensity = beaconPulse;
+      if (mat) mat.emissiveIntensity = this.darkTheme ? beaconPulse : 0.2;
     }
     for (let i = 0; i < this.quayBooms.length; i++) {
+      /* Occasional gantry travel to an adjacent deck bay: slide along the rails
+       * to a bay-pitch-aligned offset, dwell, then repeat. The transfer stacks
+       * are synced below so the crane's grab point stays grounded. */
+      const g = this.quayGantry[i];
+      if (now >= g.nextMove && now >= g.t0 + g.dur) {
+        const shifts = [-1, 0, 1];
+        let shift = shifts[Math.floor(Math.random() * shifts.length)];
+        if (shift === 0 && Math.random() < 0.35) shift = Math.random() < 0.5 ? -1 : 1;
+        const target = clamp(shift * QC_GANTRY_RANGE, -QC_GANTRY_RANGE, QC_GANTRY_RANGE);
+        if (Math.abs(target - g.offset) < 1) {
+          g.nextMove = now + 10;
+        } else {
+          g.from = g.offset;
+          g.target = target;
+          g.t0 = now;
+          g.dur = 2.6 + Math.random() * 2;
+          g.nextMove = now + g.dur + 13 + Math.random() * 16;
+        }
+      }
+      const tk = now <= g.t0 ? 0 : clamp((now - g.t0) / g.dur, 0, 1);
+      g.offset = tk >= 1 ? g.target : THREE.MathUtils.lerp(g.from, g.target, easeInOutCubic(tk));
+      this.quayGroups[i].position.x = CRANE_XS[i] + g.offset;
+
       this.quayBooms[i].rotation.z = Math.sin(now * 0.9 + i * 1.4) * 0.02;
       this.updateQcLoader(i, now);
+
+      /* Working-crane hot ring pulses under the shore slot while carrying. */
+      const hr = this.quayHotRings[i];
+      if (hr) {
+        const carrying = this.quayCarrying[i];
+        hr.mesh.visible = carrying;
+        if (carrying) {
+          const pulse = 0.5 + 0.5 * Math.sin(now * 5 + i * 1.3);
+          hr.mat.opacity = 0.3 + 0.3 * pulse;
+          hr.mesh.scale.setScalar(1 + 0.07 * pulse);
+        }
+      }
     }
     /* Blinking red beacons on the crane gantries. */
     for (let i = 0; i < this.craneBeaconMats.length; i++) {
       const blink = 0.35 * (Math.sin(now * 4 + i * 2.1) > 0.3 ? 1 : 0.15);
-      this.craneBeaconMats[i].emissiveIntensity = 0.3 + blink * 2.2;
+      this.craneBeaconMats[i].emissiveIntensity = this.darkTheme ? 0.3 + blink * 2.2 : 0.15;
     }
     /* Tugboat drifting + bobbing on the harbour water. */
     if (this.tugboat) {
@@ -2324,6 +3439,34 @@ export class YardScene {
     if (this.ship) {
       this.ship.position.y = 0.35 * Math.sin(now * 0.6);
       this.ship.rotation.z = 0.004 * Math.sin(now * 0.45);
+      /* Deck transfer stacks ride the ship so the crane's grab stays grounded. */
+      const bob = this.ship.position.y;
+      for (const ds of this.quayDeckStacks) {
+        for (const m of ds.meshes) m.position.y = m.userData.baseY + bob;
+      }
+    }
+    /* Foam wakes breathe with the swell. */
+    if (this.tugFoamMat) {
+      this.tugFoamMat.opacity = 0.4 * (0.75 + 0.25 * Math.sin(now * 1.9));
+      for (const m of this.tugFoamMeshes) {
+        m.scale.y = 1 + 0.22 * Math.sin(now * 0.8 + (m.userData.phase ?? 0));
+      }
+    }
+    if (this.shipFoamMat) {
+      this.shipFoamMat.opacity = 0.3 * (0.8 + 0.2 * Math.sin(now * 1.3));
+      for (const m of this.shipFoamMeshes) {
+        m.scale.y = 1 + 0.1 * Math.sin(now * 0.7 + (m.userData.phase ?? 0));
+      }
+    }
+    /* Transfer stacks follow the crane gantry so a travelling crane keeps its
+     * grounded deck / shore grab points directly below the trolley. */
+    for (let i = 0; i < this.quayShoreStacks.length; i++) {
+      const ox = this.quayGantry[i].offset;
+      for (const m of this.quayShoreStacks[i].meshes) m.position.x = m.userData.baseX + ox;
+    }
+    for (let i = 0; i < this.quayDeckStacks.length; i++) {
+      const ox = this.quayGantry[i].offset;
+      for (const m of this.quayDeckStacks[i].meshes) m.position.x = m.userData.baseX + ox;
     }
 
     /* Departure pulse rings. */
@@ -2339,6 +3482,64 @@ export class YardScene {
       const s = 1 + k * 6;
       ring.mesh.scale.set(s, s, 1);
       ring.mat.opacity = 0.45 * (1 - k);
+    }
+
+    /* Radar scan sweep across the yard, one pass every few seconds. */
+    if (this.scanRing) {
+      const sr = this.scanRing;
+      const phase = now % 9;
+      if (phase < 3.2) {
+        const k = phase / 3.2;
+        const e = 1 - (1 - k) * (1 - k);
+        const r = 1 + e * 640;
+        sr.mesh.visible = true;
+        sr.mesh.scale.set(r, r, 1);
+        sr.mat.opacity = (this.darkTheme ? 0.5 : 0.3) * (1 - k);
+      } else {
+        sr.mesh.visible = false;
+      }
+    }
+
+    /* Ship funnel smoke: billow up + drift with the wind, then fade out. */
+    if (this.smokeFx) {
+      const sm = this.smokeFx;
+      sm.emit += delta * 1.6;
+      while (sm.emit >= 1) {
+        sm.emit -= 1;
+        const idx = sm.next;
+        sm.next = (sm.next + 1) % sm.sprites.length;
+        const s = sm.sprites[idx];
+        const m = sm.mats[idx];
+        s.position.set(
+          sm.origin.x + (Math.random() - 0.5) * 4,
+          sm.origin.y + (Math.random() - 0.5) * 2,
+          sm.origin.z + (Math.random() - 0.5) * 4
+        );
+        s.visible = true;
+        m.opacity = 0.22;
+        s.scale.setScalar(6 + Math.random() * 5);
+        sm.age[idx] = 0;
+        sm.life[idx] = 3.5 + Math.random() * 2;
+        sm.vx[idx] = 8 + Math.random() * 6;
+        sm.vy[idx] = 5 + Math.random() * 5;
+        sm.vz[idx] = (Math.random() - 0.5) * 4;
+      }
+      for (let i = 0; i < sm.sprites.length; i++) {
+        if (!isFinite(sm.age[i])) continue;
+        sm.age[i] += delta;
+        if (sm.age[i] >= sm.life[i]) {
+          sm.sprites[i].visible = false;
+          sm.mats[i].opacity = 0;
+          sm.age[i] = Infinity;
+          continue;
+        }
+        const k = sm.age[i] / sm.life[i];
+        sm.sprites[i].position.x += sm.vx[i] * delta;
+        sm.sprites[i].position.y += sm.vy[i] * delta;
+        sm.sprites[i].position.z += sm.vz[i] * delta;
+        sm.sprites[i].scale.multiplyScalar(1 + delta * 0.35);
+        sm.mats[i].opacity = 0.22 * (1 - k);
+      }
     }
 
     /* Charging energy arcs. */
@@ -2386,6 +3587,13 @@ export class YardScene {
         this.resetAnim = null;
         this.controls.enabled = true;
       }
+    } else if (this.tourAnim && this.tourActive) {
+      const t = clamp((now - this.tourAnim.t0) / this.tourAnim.dur, 0, 1);
+      const e = easeInOutCubic(t);
+      this.camera.position.lerpVectors(this.tourAnim.fromPos, this.tourAnim.toPos, e);
+      this.controls.target.lerpVectors(this.tourAnim.fromTarget, this.tourAnim.toTarget, e);
+      this.controls.update();
+      if (t >= 1) this.advanceTour();
     }
 
     /* Selection beam + follow camera. */
@@ -2399,9 +3607,29 @@ export class YardScene {
         this.selectionBeam.visible = false;
       }
     }
+    /* Recurring ground-pulse under the selected vehicle. */
+    if (this.selectedId) {
+      const sel = this.agvs.get(this.selectedId);
+      if (sel && now - this.focusPulseAt > 1.5) {
+        this.focusPulseAt = now;
+        this.triggerPulse(sel.group.position);
+      }
+    }
     if (this.followId) {
       const fn = this.agvs.get(this.followId);
       if (fn) this.controls.target.lerp(fn.group.position, Math.min(1, delta * 4));
+    }
+
+    /* Idle breathing camera: once the operator leaves it alone for a few
+     * seconds, the rig slowly drifts around the yard for a gentle parallax. */
+    const idle = now - this.lastInput > 4;
+    if (idle && !this.tourActive && !this.resetAnim && !this.followId && this.controls.enabled) {
+      const a = now * 0.05 + this.driftSeed;
+      this.controls.target.set(
+        DEFAULT_TARGET.x + Math.sin(a) * 24,
+        0,
+        DEFAULT_TARGET.z + Math.cos(a * 0.8) * 24
+      );
     }
 
     this.controls.update();
@@ -2413,22 +3641,39 @@ export class YardScene {
     }
   };
 
-  /** Drive one QC's pick → carry → set load cycle over the berthed ship. */
+  /** Drive one QC's alternating pick → carry → set cycle between the ship deck
+   *  and the shore-side AGV lane. Phases alternate unload / load per cycle and
+   *  containers come from / go to the grounded deck & shore stacks. */
   private updateQcLoader(i: number, now: number): void {
     const trolley = this.quayTrolleys[i];
-    const hook = this.quayHooks[i];
+    const spreader = this.quaySpreaders[i];
     const cable = this.quayHookCables[i];
     const loadBox = this.quayLoadContainers[i];
+    const deckStack = this.quayDeckStacks[i];
+    const shoreStack = this.quayShoreStacks[i];
 
-    const ct = ((now + i * (QC_CYCLE / 3)) % QC_CYCLE + QC_CYCLE) % QC_CYCLE;
+    const bob = this.ship ? this.ship.position.y : 0;
+    /* Trolley / spreader / cable are children of the crane group, so travel in
+     * LOCAL (crane-group) coords; the grounded stacks are scene children and
+     * use the corresponding world positions (qx + x, 40 + z). */
+    const deckPt = new THREE.Vector3(QC_DECK_X, 0, QC_BOOM_Z);
+    const shorePt = new THREE.Vector3(QC_SHORE_X, 0, QC_SHORE_Z);
+
+    const phaseOff = i * (QC_CYCLE / 3);
+    const ct = (((now + phaseOff) % QC_CYCLE) + QC_CYCLE) % QC_CYCLE;
+    const dir = Math.floor((now + phaseOff) / QC_CYCLE) % 2 === 0 ? 1 : -1; /* 1 = deck→shore */
+    const startPt = dir === 1 ? deckPt : shorePt;
+    const endPt = dir === 1 ? shorePt : deckPt;
+
+    /* Timeline (fractions of QC_CYCLE). */
     const p = {
-      descendEnd: 0.8, /* hook reaches deck */
-      liftStart: 1.6, /* container grabbed */
-      liftEnd: 2.4,
-      travelEnd: 4.2, /* trolley reaches set position */
-      lowerEnd: 5.0, /* container placed on deck */
-      riseEnd: 5.6, /* hook empty again */
-      returnEnd: 6.3, /* trolley back over the deck */
+      grabStart: 0.7,
+      grabEnd: 1.4,
+      liftEnd: 2.1,
+      travelEnd: 4.2,
+      lowerEnd: 4.9,
+      releaseEnd: 5.6,
+      riseEnd: 6.3,
     };
     const ramp = (a: number, b: number, t: number) => {
       if (t <= a) return 0;
@@ -2436,36 +3681,286 @@ export class YardScene {
       return easeInOutCubic((t - a) / (b - a));
     };
 
-    const carrying = ct >= p.liftStart && ct < p.lowerEnd;
+    /* Discrete phase to trigger one-shot grab / release stack transitions. */
+    const phase =
+      ct < p.grabStart ? 0
+      : ct < p.grabEnd ? 1
+      : ct < p.liftEnd ? 2
+      : ct < p.travelEnd ? 3
+      : ct < p.lowerEnd ? 4
+      : ct < p.releaseEnd ? 5
+      : 6;
+    const prevPhase = this.quayPrevPhase[i];
+    if (prevPhase !== -1 && prevPhase < 1 && phase >= 1) {
+      const source = dir === 1 ? deckStack : shoreStack;
+      this.quayCarrying[i] = this.popQcStack(source);
+    } else if (prevPhase < 6 && phase >= 6) {
+      this.pushQcStack(dir === 1 ? shoreStack : deckStack, QC_STACK_MAX);
+      this.quayCarrying[i] = false;
+    }
+    this.quayPrevPhase[i] = phase;
 
-    let tx: number;
-    if (ct < p.liftStart) tx = QC_DECK_X;
-    else if (ct < p.travelEnd) tx = THREE.MathUtils.lerp(QC_DECK_X, QC_YARD_X, ramp(p.liftEnd, p.travelEnd, ct));
-    else if (ct < p.returnEnd) tx = THREE.MathUtils.lerp(QC_YARD_X, QC_DECK_X, ramp(p.lowerEnd, p.returnEnd, ct));
-    else tx = QC_DECK_X;
+    /* Grounded surfaces: a grab sits on the top box of the source stack, a
+     * place lands on the next free slot of the target stack. Counts already
+     * reflect the grab (pop) / release (push) above, so the per-phase offset
+     * keeps the carried box on the exact level it engaged / will occupy. */
+    const srcLevel = Math.max(0, (dir === 1 ? deckStack : shoreStack).count - (phase >= 1 ? 0 : 1));
+    const dstLevel = Math.max(0, (dir === 1 ? shoreStack : deckStack).count - (phase >= 6 ? 1 : 0));
+    const startSurface = dir === 1 ? QC_DECK_Y + bob + srcLevel * 3 : QC_SHORE_Y + srcLevel * 3;
+    const endSurface = dir === 1 ? QC_SHORE_Y + dstLevel * 3 : QC_DECK_Y + bob + dstLevel * 3;
 
     let hy: number;
-    if (ct < p.descendEnd) hy = THREE.MathUtils.lerp(QC_LIFT_Y, QC_DECK_Y, ramp(0, p.descendEnd, ct));
-    else if (ct < p.liftStart) hy = QC_DECK_Y;
-    else if (ct < p.liftEnd) hy = THREE.MathUtils.lerp(QC_DECK_Y, QC_LIFT_Y, ramp(p.liftStart, p.liftEnd, ct));
-    else if (ct < p.lowerEnd) hy = THREE.MathUtils.lerp(QC_LIFT_Y, QC_DECK_Y, ramp(p.travelEnd, p.lowerEnd, ct));
-    else if (ct < p.riseEnd) hy = THREE.MathUtils.lerp(QC_DECK_Y, QC_LIFT_Y, ramp(p.lowerEnd, p.riseEnd, ct));
-    else if (ct < p.returnEnd) hy = QC_LIFT_Y;
-    else hy = THREE.MathUtils.lerp(QC_LIFT_Y, QC_DECK_Y, ramp(p.returnEnd, QC_CYCLE, ct));
+    if (ct < p.grabStart) hy = THREE.MathUtils.lerp(QC_LIFT_Y, startSurface, ramp(0, p.grabStart, ct));
+    else if (ct < p.grabEnd) hy = startSurface;
+    else if (ct < p.liftEnd) hy = THREE.MathUtils.lerp(startSurface, QC_LIFT_Y, ramp(p.grabEnd, p.liftEnd, ct));
+    else if (ct < p.lowerEnd) hy = THREE.MathUtils.lerp(QC_LIFT_Y, endSurface, ramp(p.travelEnd, p.lowerEnd, ct));
+    else if (ct < p.releaseEnd) hy = endSurface;
+    else if (ct < p.riseEnd) hy = THREE.MathUtils.lerp(endSurface, QC_LIFT_Y, ramp(p.releaseEnd, p.riseEnd, ct));
+    else hy = QC_LIFT_Y;
 
-    trolley.position.x = tx;
-    hook.position.set(tx, hy, QC_BOOM_Z);
+    let tt: number;
+    if (ct < p.liftEnd) tt = 0;
+    else if (ct < p.travelEnd) tt = ramp(p.liftEnd, p.travelEnd, ct);
+    else if (ct < p.riseEnd) tt = 1;
+    else tt = 1 - ramp(p.riseEnd, QC_CYCLE, ct);
 
-    const cableTopY = trolley.position.y - 1.75;
-    const hookTopY = hy + 2;
-    const len = Math.max(cableTopY - hookTopY, 2);
-    cable.position.set(tx, (cableTopY + hookTopY) / 2, QC_BOOM_Z);
+    const tlx = THREE.MathUtils.lerp(startPt.x, endPt.x, tt);
+    const tlz = THREE.MathUtils.lerp(startPt.z, endPt.z, tt);
+    trolley.position.set(tlx, 51.5, tlz);
+
+    /* Pendulum sway while the spreader is travelling (not during dwells). */
+    const sway = ct >= p.liftEnd && ct < p.lowerEnd
+      ? Math.sin(now * 3.2 + i) * 0.55 * (0.5 + 0.5 * Math.sin(tt * Math.PI))
+      : 0;
+    spreader.position.set(tlx + sway, hy, tlz + sway * 0.6);
+
+    const cableTopY = 51.5 - 1.75;
+    const cableBotY = hy + 0.7;
+    const len = Math.max(cableTopY - cableBotY, 2);
+    cable.position.set(spreader.position.x, (cableTopY + cableBotY) / 2, spreader.position.z);
     cable.scale.y = len;
 
-    if (loadBox) {
-      loadBox.visible = carrying;
-      if (carrying) loadBox.position.set(tx, hy - 3.5, QC_BOOM_Z);
+    loadBox.visible = this.quayCarrying[i];
+  }
+
+  /** Acquire a pooled container mesh, place it on top of the given stack. */
+  private pushQcStack(stack: { count: number; meshes: THREE.Mesh[]; baseX: number; baseY: number; baseZ: number }, maxH: number): void {
+    if (stack.count >= maxH) return;
+    const mesh = this.stackMeshFromPool();
+    mesh.position.set(stack.baseX, stack.baseY + stack.count * 3, stack.baseZ);
+    mesh.userData.baseY = stack.baseY + stack.count * 3;
+    mesh.userData.baseX = stack.baseX;
+    stack.meshes.push(mesh);
+    stack.count++;
+  }
+
+  /** Take the top container off a stack, returning true if one was present. */
+  private popQcStack(stack: { count: number; meshes: THREE.Mesh[]; baseX: number; baseY: number; baseZ: number }): boolean {
+    if (stack.count <= 0) return false;
+    const mesh = stack.meshes.pop()!;
+    stack.count--;
+    this.releaseStackMesh(mesh);
+    return true;
+  }
+
+  /** Pooled container mesh (shared geometry, tinted per material in the pool). */
+  private stackMeshFromPool(): THREE.Mesh {
+    const mesh = this.stackPool.pop() ?? this.makeStackMesh();
+    mesh.visible = true;
+    return mesh;
+  }
+
+  private makeStackMesh(): THREE.Mesh {
+    if (this.stackPoolMats.length < CONTAINER_COLORS.length) {
+      this.stackPoolMats.push(
+        new THREE.MeshStandardMaterial({
+          map: makeContainerTexture(),
+          color: CONTAINER_COLORS[this.stackPoolMats.length],
+          roughness: 0.8,
+        })
+      );
     }
+    const mat = this.stackPoolMats[this.stackPoolMats.length % CONTAINER_COLORS.length];
+    const mesh = new THREE.Mesh(QC_BOX_GEO, mat);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    this.scene.add(mesh);
+    return mesh;
+  }
+
+  private releaseStackMesh(mesh: THREE.Mesh): void {
+    mesh.visible = false;
+    this.stackPool.push(mesh);
+  }
+
+  /** Drop a container onto a node's transfer lane (block drop-off). Stacks sit
+   *  against the block face (offset off the road lane) so a waiting AGV doesn't
+   *  clip the pile. */
+  private pushLaneStack(nodeId: string): void {
+    if (!nodeId || nodeId.startsWith("CRANE-")) return;
+    const n = this.nodeMap.get(nodeId);
+    if (!n || n.type !== "block") return;
+    let stack = this.laneStacks.get(nodeId);
+    if (!stack) {
+      stack = [];
+      this.laneStacks.set(nodeId, stack);
+    }
+    if (stack.length >= QC_STACK_MAX) return;
+    const p = toWorld(n.x, n.y);
+    /* Top rows (a/b/c, z≈142) face blocks to the +z; bottom rows (d/e/f,
+     * z≈437) face blocks to the −z. Push the pile toward the block face. */
+    const towardBlock = n.y < 300 ? 12 : -12;
+    const mesh = this.stackMeshFromPool();
+    mesh.position.set(p.x, 1.5 + stack.length * 3, p.z + towardBlock);
+    mesh.userData.baseY = 1.5 + stack.length * 3;
+    stack.push(mesh);
+  }
+
+  /** Take the top container off a node's transfer lane (AGV pickup). */
+  private popLaneStack(nodeId: string): void {
+    const stack = this.laneStacks.get(nodeId);
+    if (!stack || stack.length === 0) return;
+    this.releaseStackMesh(stack.pop()!);
+  }
+
+  /** Ingest the latest task list; index by task id for load derivation + markers. */
+  setTasks(tasks: TasksData): void {
+    this.tasksById.clear();
+    for (const group of [tasks.pending, tasks.active, tasks.completed]) {
+      for (const t of group) {
+        if (t.pickup_node && t.dropoff_node) {
+          this.tasksById.set(t.id, { pickup: t.pickup_node, dropoff: t.dropoff_node });
+        }
+      }
+    }
+    this.refreshTaskMarkers();
+  }
+
+  /** Draw green/red markers at the selected AGV's task pickup and dropoff nodes. */
+  private refreshTaskMarkers(): void {
+    if (this.taskMarkers) {
+      this.scene.remove(this.taskMarkers);
+      for (const m of this.taskMarkerMats) this.glowMats.delete(m);
+      this.taskMarkers.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (mesh.geometry) mesh.geometry.dispose();
+        if (mesh.material) disposeMaterial(mesh.material as THREE.Material | THREE.Material[]);
+      });
+      this.taskMarkers = null;
+      this.taskMarkerMats = [];
+      this.taskMarkerGlobes = [];
+    }
+    if (!this.selectedId) return;
+    const sel = this.agvs.get(this.selectedId);
+    const task = sel?.currentTaskId ? this.tasksById.get(sel.currentTaskId) : undefined;
+    if (!task) return;
+    const pickup = this.nodeMap.get(task.pickup);
+    const dropoff = this.nodeMap.get(task.dropoff);
+    if (!pickup || !dropoff) return;
+
+    const group = new THREE.Group();
+    this.addTaskMarker(group, pickup, 0x10b981, "P");
+    this.addTaskMarker(group, dropoff, 0xf43f5e, "D");
+    this.scene.add(group);
+    this.taskMarkers = group;
+  }
+
+  private addTaskMarker(group: THREE.Group, node: GraphNode, color: number, label: string): void {
+    const p = toWorld(node.x, node.y);
+
+    /* Ground ring. */
+    const ringMat = new THREE.MeshStandardMaterial({
+      color: 0x000000,
+      emissive: color,
+      emissiveIntensity: 0.9,
+      roughness: 0.4,
+    });
+    this.glowMats.add(ringMat);
+    this.taskMarkerMats.push(ringMat);
+    const ring = new THREE.Mesh(TASK_RING_GEO, ringMat);
+    ring.position.set(p.x, 0.12, p.z);
+    ring.rotation.x = -Math.PI / 2;
+    ring.layers.enable(1);
+    group.add(ring);
+
+    /* Floating beacon: a vertical strobe + bobbing globe. */
+    const beamMat = new THREE.MeshStandardMaterial({
+      color: 0x000000,
+      emissive: color,
+      emissiveIntensity: 1.2,
+      roughness: 0.3,
+    });
+    this.glowMats.add(beamMat);
+    this.taskMarkerMats.push(beamMat);
+    const beam = new THREE.Mesh(TASK_BEACON_GEO, beamMat);
+    beam.position.set(p.x, 3, p.z);
+    beam.layers.enable(1);
+    group.add(beam);
+
+    const globeMat = new THREE.MeshStandardMaterial({
+      color: 0x000000,
+      emissive: color,
+      emissiveIntensity: 1.6,
+      roughness: 0.2,
+    });
+    this.glowMats.add(globeMat);
+    this.taskMarkerMats.push(globeMat);
+    const globe = new THREE.Mesh(TASK_GLOBE_GEO, globeMat);
+    globe.position.set(p.x, 6.5, p.z);
+    globe.layers.enable(1);
+    group.add(globe);
+    this.taskMarkerGlobes.push(globe);
+
+    /* Small label under the globe. */
+    const sprite = this.makeLabel(label, {
+      color: "#ffffff",
+      font: "700 28px 'IBM Plex Mono', ui-monospace, monospace",
+      scale: 0.16,
+      height: 44,
+      bg: "rgba(0,0,0,0.55)",
+      border: "rgba(255,255,255,0.25)",
+    });
+    sprite.position.set(p.x, 1.6, p.z);
+    group.add(sprite);
+  }
+
+  /** Derive the carried-container state for one AGV from its task + path. */
+  private updateAgvLoad(node: AgvNode, state: AgvMotionState): void {
+    if (!node.load) return;
+    if (state.agv.is_crane || node.towed || state.agv.status === "disabled") {
+      this.setAgvLoaded(node, false);
+      return;
+    }
+    const task = state.agv.current_task_id ? this.tasksById.get(state.agv.current_task_id) : undefined;
+    let loaded = false;
+    if (task && state.path.length >= 2) {
+      const pi = state.path.indexOf(task.pickup);
+      const di = state.path.indexOf(task.dropoff);
+      if (pi !== -1 && di !== -1 && di > pi) {
+        const idx = clamp(state.agv.path_index, 0, state.path.length - 1);
+        loaded = idx >= pi && idx < di;
+      }
+    }
+    if (!node.group.userData.loadInit) {
+      node.group.userData.loadInit = true;
+      node.loaded = loaded;
+      this.setAgvLoaded(node, loaded);
+      return;
+    }
+    const prev = node.loaded;
+    this.setAgvLoaded(node, loaded);
+    if (loaded && !prev) {
+      node.loadT0 = performance.now();
+      if (task) this.popLaneStack(task.pickup);
+    } else if (!loaded && prev) {
+      node.loadT0 = performance.now();
+      if (task) this.pushLaneStack(task.dropoff);
+    }
+  }
+
+  private setAgvLoaded(node: AgvNode, loaded: boolean): void {
+    node.loaded = loaded;
+    if (node.load) node.load.visible = loaded;
   }
 
   /** Stretch the crane's tow cable between it and the towed vehicle. */
@@ -2509,6 +4004,8 @@ export class YardScene {
     this.renderer.domElement.removeEventListener("pointerdown", this.handlePointerDown);
     this.renderer.domElement.removeEventListener("pointermove", this.handlePointerMove);
     this.renderer.domElement.removeEventListener("pointerleave", this.handlePointerLeave);
+    this.renderer.domElement.removeEventListener("wheel", this.handleWheel);
+    document.removeEventListener("visibilitychange", this.handleVisibility);
     this.controls.dispose();
     this.scene.traverse((object) => {
       const mesh = object as THREE.Mesh;
@@ -2520,6 +4017,7 @@ export class YardScene {
       fx.material.dispose();
     }
     this.pmrem?.dispose();
+    this.envTex?.dispose();
     this.composer?.dispose();
     this.bloomComposer?.dispose();
     this.renderer.dispose();

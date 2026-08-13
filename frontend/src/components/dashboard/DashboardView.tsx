@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { AlertTriangle, Activity, ChevronDown, HeartPulse, Truck } from "lucide-react";
 import { useStore } from "../../stores/useStore";
-import { Card, CardLabel, CardTitle, StatusBadge, ProgressBar, CountUp } from "../ui/ui";
+import { Card, CardLabel, CardTitle, StatusBadge, ProgressBar, CountUp, ScrambleText } from "../ui/ui";
 import { Donut, Bars } from "./charts";
 import HeroScene from "./HeroScene";
 import { batteryColor, isChargingOrRouting } from "../../helpers/battery";
@@ -13,7 +13,7 @@ import type { LogEvent } from "../../types";
 /* Floating KPI HUD strip over the hero                                 */
 /* ------------------------------------------------------------------ */
 const KPI_TONES: Record<string, string> = {
-  default: "bg-slate-100 text-slate-500",
+  default: "bg-slate-100 text-slate-600",
   accent: "bg-accent-soft text-accent-strong",
   blue: "bg-blue-50 text-blue-600",
   amber: "bg-amber-50 text-amber-600",
@@ -209,19 +209,19 @@ export default function DashboardView() {
   const alertTotal = metrics.critical + metrics.warnings;
 
   return (
-    <div className="pb-8 flex flex-col gap-4">
+    <div className="pb-8 flex flex-col gap-5">
       {/* ------------------------------- HERO ------------------------------- */}
       <section
         className="relative w-full overflow-hidden"
-        style={{ height: "calc(100vh - 96px)", minHeight: 420 }}
+        style={{ height: "100dvh", minHeight: 420 }}
       >
-        <div className="absolute inset-0 bg-gradient-to-b from-sky-50/60 dark:from-[#0d1a2e]/50 via-transparent to-transparent pointer-events-none" />
+        <div className="absolute inset-0 bg-gradient-to-b from-canvas/40 via-transparent to-transparent pointer-events-none" />
         <div className="w-full h-full">
           <HeroScene />
         </div>
 
         {/* Floating KPI HUD strip */}
-        <div className="absolute top-3 sm:top-4 left-1/2 -translate-x-1/2 z-20">
+        <div className="absolute top-[88px] sm:top-24 left-1/2 -translate-x-1/2 z-20">
           <AnimatePresence initial={false}>
             {!kpiCollapsed ? (
               <motion.div
@@ -260,7 +260,7 @@ export default function DashboardView() {
                 <KpiStat
                   label="Alerts"
                   value={
-                    <><CountUp to={alertTotal} /> {metrics.critical > 0 && <span className="text-[11px] font-mono text-rose-500">({metrics.critical} crit)</span>}</>
+                    <><CountUp to={alertTotal} /> {metrics.critical > 0 && <span className="text-[11px] font-mono text-rose-600">({metrics.critical} crit)</span>}</>
                   }
                   icon={<AlertTriangle className="w-3.5 h-3.5" />}
                   tone={alertTotal > 0 ? "red" : "green"}
@@ -293,19 +293,6 @@ export default function DashboardView() {
         </div>
 
         {/* Bottom-left hero chip: live legend */}
-        <motion.div
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.3 }}
-          className="absolute bottom-3 left-3 sm:left-4 chip !px-3 !py-2 pointer-events-none hidden sm:block"
-        >
-          <div className="flex items-center gap-3 text-[10px] font-mono text-ink-soft">
-            <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-accent" /> En route</span>
-            <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-emerald-400" /> Charging</span>
-            <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-slate-300" /> Idle</span>
-          </div>
-        </motion.div>
-
         {/* Bottom-right hero chip: click hint */}
         {selectedAgvId ? (
           <div className="absolute bottom-3 left-1/2 -translate-x-1/2">
@@ -334,9 +321,9 @@ export default function DashboardView() {
 
       {/* ---------------------------- LOWER GRID ---------------------------- */}
       <div className="w-[min(1240px,100%-2rem)] mx-auto">
-        <section className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-12 gap-4">
+        <section className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-12 gap-5">
         {/* Task Queue */}
-        <Card className="xl:col-span-4 col-span-2">
+        <Card className="xl:col-span-4 col-span-2" tilt>
           <div className="flex items-start justify-between">
             <div>
               <CardLabel>Task Queue</CardLabel>
@@ -344,7 +331,7 @@ export default function DashboardView() {
             </div>
             <StatusBadge label={tasks.active.length > 0 ? "dispatching" : "clear"} tone="blue" />
           </div>
-          <div className="mt-4">
+          <div className="mt-5">
             <Bars data={taskBars} height={92} />
           </div>
           <div className="mt-3 space-y-1.5">
@@ -362,12 +349,12 @@ export default function DashboardView() {
         </Card>
 
         {/* Battery Status */}
-        <Card className="xl:col-span-4 col-span-2">
+        <Card className="xl:col-span-4 col-span-2" tilt>
           <CardLabel>Battery Status</CardLabel>
           <CardTitle className="mt-1">
             <CountUp to={metrics.avgBattery} decimals={1} suffix="%" /> avg
           </CardTitle>
-          <div className="mt-4">
+          <div className="mt-5">
             <Donut value={metrics.avgBattery} size={104} stroke={11} color={batteryColor(metrics.avgBattery)} sub="fleet avg" />
           </div>
           <div className="mt-3 grid grid-cols-3 gap-1.5 text-center">
@@ -385,15 +372,15 @@ export default function DashboardView() {
             </div>
           </div>
           {metrics.lowBattery > 0 && (
-            <div className="mt-2 text-[10px] font-mono text-rose-500">{metrics.lowBattery} AGV(s) need charging</div>
+            <div className="mt-2 text-[10px] font-mono text-rose-600">{metrics.lowBattery} AGV(s) need charging</div>
           )}
         </Card>
 
         {/* Charging Stations */}
-        <Card className="xl:col-span-4 col-span-2">
+        <Card className="xl:col-span-4 col-span-2" tilt>
           <CardLabel>Charging Stations</CardLabel>
           <CardTitle className="mt-1">{metrics.chargingStations} stations</CardTitle>
-          <div className="mt-4 flex items-center gap-4">
+          <div className="mt-5 flex items-center gap-4">
             <div className="flex-1">
               {metrics.stationsOccupied}/{metrics.chargingStations} occupied
               <div className="mt-1.5"><ProgressBar value={(metrics.stationsOccupied / Math.max(metrics.chargingStations, 1)) * 100} /></div>
@@ -403,7 +390,7 @@ export default function DashboardView() {
             {graph.nodes.filter((n) => n.type === "charging").map((s) => {
               const occupied = fleet.some((a) => a.charging_station_destination === s.id);
               return (
-                <div key={s.id} className={`rounded-lg border py-2 text-center ${occupied ? "border-emerald-200 bg-emerald-50" : "border-line bg-slate-50/60"}`}>
+                <div key={s.id} className={`rounded-lg border py-2 text-center ${occupied ? "border-emerald-500/30 bg-emerald-50" : "border-line bg-slate-50/60"}`}>
                   <div className={`mx-auto w-1.5 h-1.5 rounded-full ${occupied ? "bg-emerald-400" : "bg-slate-300"}`} />
                   <div className="mt-1 text-[9px] font-mono text-ink-soft truncate px-1">{s.id}</div>
                   <div className={`text-[9px] font-mono ${occupied ? "text-emerald-600" : "text-ink-faint"}`}>{occupied ? "busy" : "free"}</div>
@@ -418,7 +405,7 @@ export default function DashboardView() {
           <div className="flex items-center justify-between">
             <div>
               <CardLabel>Live Activity</CardLabel>
-              <CardTitle className="mt-1">Event Stream</CardTitle>
+              <CardTitle className="mt-1"><ScrambleText text="Event Stream" /></CardTitle>
             </div>
             <span className="flex items-center gap-1.5 text-[10px] font-mono text-emerald-600">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" /> live
@@ -499,8 +486,8 @@ export default function DashboardView() {
         <Card className="xl:col-span-6 col-span-2" hover={false} id="alerts-panel">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <span className="p-1.5 rounded-lg bg-rose-50 text-rose-500"><AlertTriangle className="w-3.5 h-3.5" /></span>
-              <CardTitle>Alerts</CardTitle>
+              <span className="p-1.5 rounded-lg bg-rose-50 text-rose-600"><AlertTriangle className="w-3.5 h-3.5" /></span>
+              <CardTitle><ScrambleText text="Alerts" /></CardTitle>
             </div>
             <StatusBadge label={`${alertTotal} open`} tone={alertTotal > 0 ? "red" : "green"} />
           </div>

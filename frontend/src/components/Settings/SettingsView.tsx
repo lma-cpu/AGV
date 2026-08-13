@@ -1,6 +1,13 @@
 import { useState, useEffect } from "react";
 import { Save, SlidersHorizontal, Gauge } from "lucide-react";
-import { Card, CardTitle, PageHeader, StatusBadge } from "../ui/ui";
+import { Card, CardTitle, PageHeader, StatusBadge, GlowButton } from "../ui/ui";
+import { apiReq } from "../../api/request";
+
+interface Settings {
+  battery_threshold: number;
+  stuck_threshold_s: number;
+  simulation_speed?: number;
+}
 
 export default function SettingsView() {
   const [batteryThreshold, setBatteryThreshold] = useState(25);
@@ -9,25 +16,31 @@ export default function SettingsView() {
   const [saved, setSaved] = useState(false);
 
   useEffect(() => {
-    fetch("/api/settings").then((r) => r.json()).then((data) => {
-      setBatteryThreshold(data.battery_threshold);
-      setStuckThreshold(data.stuck_threshold_s);
-      setSimulationSpeed(data.simulation_speed ?? 1);
-    }).catch(() => {});
+    apiReq<Settings>("/api/settings")
+      .then((data) => {
+        setBatteryThreshold(data.battery_threshold);
+        setStuckThreshold(data.stuck_threshold_s);
+        setSimulationSpeed(data.simulation_speed ?? 1);
+      })
+      .catch(() => {});
   }, []);
 
   const save = async () => {
-    await fetch("/api/settings", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        battery_threshold: batteryThreshold,
-        stuck_threshold_s: stuckThreshold,
-        simulation_speed: simulationSpeed,
-      }),
-    });
-    setSaved(true);
-    setTimeout(() => setSaved(false), 2000);
+    try {
+      await apiReq("/api/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          battery_threshold: batteryThreshold,
+          stuck_threshold_s: stuckThreshold,
+          simulation_speed: simulationSpeed,
+        }),
+      });
+      setSaved(true);
+      setTimeout(() => setSaved(false), 2000);
+    } catch {
+      // leave unsaved on failure
+    }
   };
 
   return (
@@ -77,9 +90,9 @@ export default function SettingsView() {
           </div>
         </Card>
 
-        <button onClick={save} className="flex items-center gap-2 bg-navy text-white text-xs font-mono px-4 py-2.5 rounded-xl hover:opacity-90 transition-opacity">
+        <GlowButton onClick={save} className="px-4 py-2.5 text-xs font-mono">
           <Save className="w-3.5 h-3.5" /> {saved ? "Saved" : "Save Settings"}
-        </button>
+        </GlowButton>
       </div>
     </div>
   );

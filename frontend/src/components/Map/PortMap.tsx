@@ -6,9 +6,33 @@ import PanZoomControls from "./PanZoomControls";
 import { usePanZoom } from "../../hooks/usePanZoom";
 import { useFleetState, AGV_TWEEN } from "../../hooks/useFleetState";
 import { BLOCK_AREAS, nodeColor, agvColor, craneColor } from "../../helpers/yard";
+import { apiReq } from "../../api/request";
+import { GlowButton } from "../ui/ui";
 const MAP_W = 1050;
 const MAP_H = 560;
 const WAYPOINT_LABEL_MIN_ZOOM = 1.5;
+
+interface PathStep {
+  node: string;
+  phase: string;
+  g_cost: number;
+  f_cost: number;
+}
+
+interface PathSearchResult {
+  path: string[];
+  cost: number;
+  nodes_expanded: number;
+  planning_time_ms: number;
+  steps: PathStep[];
+}
+
+/* Speed → color: periwinkle (slow) → violet → magenta (fast) */
+function speedColor(s: number, max: number): string {
+  const t = Math.min(1, Math.max(0, s / Math.max(max, 1)));
+  const hue = 236 + t * 66;
+  return `hsl(${hue.toFixed(0)}, 72%, 62%)`;
+}
 
 export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
   const graph = useStore((s) => s.replayGraph ?? s.graph);
@@ -43,6 +67,26 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
   const stepIdxRef = useRef(-1);
   const autoRanRef = useRef(false);
 
+  // Instantaneous per-AGV speed (px/s) so trails can shift color by velocity.
+  const lastPosRef = useRef<Map<string, { x: number; y: number; t: number }>>(new Map());
+  const [speeds, setSpeeds] = useState<Map<string, number>>(new Map());
+  useEffect(() => {
+    const now = performance.now();
+    const next = new Map<string, number>();
+    for (const { agv } of fleetState.values()) {
+      const prev = lastPosRef.current.get(agv.id);
+      if (prev) {
+        const dt = Math.max((now - prev.t) / 1000, 0.02);
+        next.set(agv.id, Math.hypot(agv.x - prev.x, agv.y - prev.y) / dt);
+      } else {
+        next.set(agv.id, 0);
+      }
+      lastPosRef.current.set(agv.id, { x: agv.x, y: agv.y, t: now });
+    }
+    setSpeeds(next);
+  }, [fleetState]);
+  const maxSpeed = useMemo(() => Math.max(...speeds.values(), 1), [speeds]);
+
   // Start/Goal markers follow the selected AGV's route; otherwise they mirror
   // the A* popup's START/GOAL dropdowns.
   const selectedAgv = useMemo(() => fleet.find((a) => a.id === selectedAgvId), [fleet, selectedAgvId]);
@@ -62,8 +106,7 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
     const goal = g || localEnd;
     const withDijkstra = includeDijkstra ?? localDijkstra;
     try {
-      const resp = await fetch(`/api/path/astar?start=${start}&goal=${goal}`);
-      const data = await resp.json();
+      const data = await apiReq<PathSearchResult>(`/api/path/astar?start=${start}&goal=${goal}`);
       setLocalPath(data.path || []);
       setLocalSteps(data.steps || []);
       setLocalCost(Number.isFinite(data.cost) ? data.cost : 0);
@@ -75,8 +118,7 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
       setAnimatedStepIndex(-1);
 
       if (withDijkstra) {
-        const resp2 = await fetch(`/api/path/dijkstra?start=${start}&goal=${goal}`);
-        const data2 = await resp2.json();
+        const data2 = await apiReq<PathSearchResult>(`/api/path/dijkstra?start=${start}&goal=${goal}`);
         setLocalComparison({ path: data2.path || [], cost: data2.cost, nodes_expanded: data2.nodes_expanded });
         setLocalDijkPath(data2.path || []);
         setLocalDijkTimeMs(data2.planning_time_ms || 0);
@@ -385,7 +427,11 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
         })}
 
         {/* AGVs */}
-        {[...fleetState.values()].map(({ agv }) => (
+        {[...fleetState.values()].map(({ agv, currentNode }) => {
+          const speed = speeds.get(agv.id) ?? 0;
+          const trailFrom = nodeMap.get(currentNode);
+          const showTrail = speed > 6 && trailFrom;
+          return (
           <motion.g
             key={agv.id}
             initial={false}
@@ -397,6 +443,14 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
             onMouseEnter={(e) => { const r = pz.svgRef.current?.getBoundingClientRect(); if (r) setHoverInfo({ x: e.clientX - r.left, y: e.clientY - r.top, content: `${agv.id} | ${agv.status} | ${agv.battery}%` }); }}
             onMouseLeave={() => setHoverInfo(null)}
           >
+            {showTrail && (
+              <>
+                <line x1={trailFrom.x - agv.x} y1={trailFrom.y - agv.y} x2={0} y2={0}
+                  stroke={speedColor(speed, maxSpeed)} strokeWidth={5} strokeLinecap="round" opacity={0.16} />
+                <line x1={trailFrom.x - agv.x} y1={trailFrom.y - agv.y} x2={0} y2={0}
+                  stroke={speedColor(speed, maxSpeed)} strokeWidth={2} strokeLinecap="round" opacity={0.9} />
+              </>
+            )}
             <rect x={agv.is_crane ? -10 : -8} y={agv.is_crane ? -7 : -6} width={agv.is_crane ? 20 : 16} height={agv.is_crane ? 14 : 12} rx={agv.is_crane ? 4 : 3}
               fill={agv.is_crane ? craneColor() : agvColor(agv.status)} stroke={selectedAgvId === agv.id ? "var(--color-accent)" : "none"} strokeWidth={selectedAgvId === agv.id ? 2 : 0}
             />
@@ -407,7 +461,8 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
               {agv.id.replace("AGV-", "")}
             </text>
           </motion.g>
-        ))}
+          );
+        })}
 
       </g>
       </svg>
@@ -434,6 +489,7 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
           <span><span className="inline-block w-3 mr-1 align-middle" style={{ borderTop: "2px dashed #6b7280", height: 0 }} />Dijkstra Path</span>
         )}
         <span><span className="inline-block w-3 mr-1 align-middle" style={{ borderTop: "1.5px dashed var(--map-route)", height: 0 }} />AGV Route</span>
+        <span><span className="inline-block w-4 h-1 rounded-full mr-1 align-middle" style={{ background: "linear-gradient(90deg, hsl(236 72% 62%), hsl(302 72% 62%))" }} />Speed</span>
       </div>
 
       {/* A* Popup — always rendered, folds open/closed */}
@@ -464,9 +520,9 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
             </div>
           </div>
 
-          <button onClick={(e) => { e.stopPropagation(); runSearch(); }} className="w-full bg-navy text-white text-xs font-mono py-1.5 rounded-xl hover:opacity-90 transition-opacity mb-3">
+          <GlowButton onClick={(e) => { e.stopPropagation(); runSearch(); }} className="w-full py-1.5 rounded-xl text-xs font-mono mb-3">
             Run A*
-          </button>
+          </GlowButton>
 
           {localPath.length > 1 && (
             <div className="grid grid-cols-3 gap-1 mb-3">

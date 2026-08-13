@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { BatteryCharging, CheckCircle2, Download, FileSpreadsheet, FileText, Printer, X } from "lucide-react";
 import { useStore } from "../../stores/useStore";
-import { Card, CardTitle, PageHeader, StatusBadge, ProgressBar, Stat } from "../ui/ui";
+import { Card, CardTitle, PageHeader, StatusBadge, ProgressBar, Stat, GlowButton } from "../ui/ui";
 import type { Task } from "../../types";
 import { agvsOnly } from "../../helpers/fleet";
 
@@ -196,12 +196,9 @@ export default function ReportsView() {
         right={
           <div className="flex items-center gap-2">
             <StatusBadge label={exported ? "exported" : "auto-generated"} tone={exported ? "green" : "blue"} />
-            <button
-              onClick={exportAll}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-navy text-white text-xs font-medium hover:opacity-90 transition-opacity"
-            >
+            <GlowButton onClick={exportAll} className="px-3 py-2 text-xs font-medium">
               <Download className="w-3.5 h-3.5" /> Export All
-            </button>
+            </GlowButton>
           </div>
         }
       />

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Crosshair, Orbit, RotateCcw, Route, Tag, Target, Waypoints, ZoomIn, ZoomOut } from "lucide-react";
+import { Crosshair, Orbit, Play, RotateCcw, Route, Tag, Target, Waypoints, ZoomIn, ZoomOut } from "lucide-react";
 import { useStore } from "../../stores/useStore";
 import { useFleetState } from "../../hooks/useFleetState";
 import { YardScene } from "./yardScene";
@@ -42,6 +42,7 @@ export default function HeroScene() {
 
   const graph = useStore((s) => s.replayGraph ?? s.graph);
   const selectedAgvId = useStore((s) => s.selectedAgvId);
+  const tasks = useStore((s) => s.tasks);
   const dark = useStore((s) => s.dark);
   const fleetState = useFleetState();
   const [hoverAgv, setHoverAgv] = useState<string | null>(null);
@@ -50,6 +51,7 @@ export default function HeroScene() {
   const [routesVisible, setRoutesVisible] = useState(true);
   const [trailsVisible, setTrailsVisible] = useState(true);
   const [followActive, setFollowActive] = useState(false);
+  const [tourActive, setTourActive] = useState(false);
 
   const nodes = useMemo(() => graph.nodes, [graph]);
   const nodesRef = useRef<GraphNode[]>(nodes);
@@ -85,6 +87,10 @@ export default function HeroScene() {
   useEffect(() => {
     sceneRef.current?.setFleet(fleetState);
   }, [fleetState]);
+
+  useEffect(() => {
+    sceneRef.current?.setTasks(tasks);
+  }, [tasks]);
 
   useEffect(() => {
     sceneRef.current?.setSelection(selectedAgvId);
@@ -126,6 +132,9 @@ export default function HeroScene() {
           break;
         case "f":
           setFollowActive((v) => !v);
+          break;
+        case "g":
+          setTourActive(sceneRef.current?.toggleTour() ?? false);
           break;
         case "escape":
           setFollowActive(false);
@@ -197,6 +206,13 @@ export default function HeroScene() {
         >
           <Orbit className="w-3.5 h-3.5" />
         </ControlButton>
+        <ControlButton
+          title={tourActive ? "Stop tour" : "Facility tour (G)"}
+          active={tourActive}
+          onClick={() => setTourActive(sceneRef.current?.toggleTour() ?? false)}
+        >
+          <Play className="w-3.5 h-3.5" />
+        </ControlButton>
         <ControlButton title="Reset view" onClick={() => sceneRef.current?.resetView()}>
           <RotateCcw className="w-3.5 h-3.5" />
         </ControlButton>
@@ -234,19 +250,6 @@ export default function HeroScene() {
           )}
         </div>
       )}
-
-      {/* Orbit hint */}
-      <div className="absolute top-3 right-4 z-20 hidden md:flex items-center gap-1.5 rounded-full border border-line bg-white/75 backdrop-blur px-3 py-1 text-[10px] font-mono text-ink-faint pointer-events-none">
-        <span>Drag orbit</span>
-        <span className="text-ink-faint/50">·</span>
-        <span>Scroll zoom</span>
-        <span className="text-ink-faint/50">·</span>
-        <span>Right-drag pan</span>
-        <span className="text-ink-faint/50">·</span>
-        <span>
-          L labels · R routes · T trails · F follow
-        </span>
-      </div>
     </div>
   );
 }

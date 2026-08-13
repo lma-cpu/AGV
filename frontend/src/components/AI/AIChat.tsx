@@ -2,6 +2,8 @@ import { useState, useRef, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useStore } from "../../stores/useStore";
 import { Send, X, Bot, Trash2, GripVertical, Sparkles } from "lucide-react";
+import { apiReq } from "../../api/request";
+import { GlowButton } from "../ui/ui";
 
 const SUGGESTIONS = ["Fleet status", "Low battery"];
 
@@ -32,8 +34,7 @@ export default function AIChat() {
     let alive = true;
     const check = async () => {
       try {
-        const resp = await fetch("/api/ai/health");
-        const data = await resp.json();
+        const data = await apiReq<{ online: boolean }>("/api/ai/health");
         if (alive) setOnline(!!data.online);
       } catch {
         if (alive) setOnline(false);
@@ -134,12 +135,11 @@ export default function AIChat() {
     };
 
     try {
-      const resp = await fetch("/api/ai/chat", {
+      const data = await apiReq<{ reply: string }>("/api/ai/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ message: message + " Be very concise — 1-2 sentences. Plain text only." }),
       });
-      const data = await resp.json();
       finish(data.reply);
     } catch {
       finish("Error: could not reach AI assistant. Ensure your local AI provider is running and the endpoint URL is correct.");
@@ -159,7 +159,7 @@ export default function AIChat() {
           exit={{ opacity: 0, y: 14, scale: 0.97 }}
           transition={{ duration: 0.18, ease: "easeOut" }}
           style={pos ? { left: pos.x, top: pos.y } : undefined}
-          className={`fixed z-50 flex flex-col bg-white/95 backdrop-blur-xl border border-line rounded-2xl shadow-[0_24px_60px_-20px_rgba(23,61,116,0.35)] ${
+          className={`fixed z-50 flex flex-col bg-white/70 backdrop-blur-2xl border border-line/70 rounded-2xl shadow-[0_24px_60px_-20px_rgba(23,61,116,0.35),inset_0_1px_0_rgba(255,255,255,0.6)] dark:bg-white/[0.05] dark:shadow-[0_24px_60px_-20px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.08)] ${
             pos
               ? "w-[min(380px,calc(100vw-2rem))] h-[420px]"
               : "inset-x-3 bottom-3 h-[min(72vh,560px)] sm:inset-x-auto sm:bottom-auto sm:top-[84px] sm:right-4 sm:h-[420px] sm:w-[380px]"
@@ -167,7 +167,7 @@ export default function AIChat() {
         >
           {/* Arrow notch (desktop, pre-drag) */}
           {!pos && (
-            <span className="hidden sm:block absolute -top-[7px] right-[30px] w-3 h-3 rotate-45 bg-white border-t border-l border-line rounded-tl" />
+            <span className="hidden sm:block absolute -top-[7px] right-[30px] w-3 h-3 rotate-45 bg-white/70 backdrop-blur-2xl border-t border-l border-line/70 rounded-tl dark:bg-white/[0.05]" />
           )}
 
           {/* Header */}
@@ -262,13 +262,13 @@ export default function AIChat() {
                 placeholder="Ask the AI assistant…"
                 className="flex-1 max-h-24 resize-none px-3 py-2 text-xs bg-slate-50 border border-line rounded-xl focus:outline-none focus:ring-2 focus:ring-accent/30"
               />
-              <button
+              <GlowButton
                 onClick={() => sendMessage()}
                 disabled={loading || !input.trim()}
-                className="p-2 bg-navy text-white rounded-xl disabled:opacity-30 hover:opacity-90 transition-opacity"
+                className="p-2 rounded-xl"
               >
                 <Send className="w-3.5 h-3.5" />
-              </button>
+              </GlowButton>
             </div>
             <div className="mt-1.5 px-0.5 text-[9px] font-mono text-ink-faint">
               Enter to send · Shift+Enter for newline

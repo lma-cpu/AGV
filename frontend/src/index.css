@@ -12,9 +12,9 @@
   --color-ink-faint: #94a3b8;
   --color-line: #e6edf7;
 
-  --color-accent: #f97316;
-  --color-accent-strong: #ea580c;
-  --color-accent-soft: #fff2e9;
+  --color-accent: #6d6ee8;
+  --color-accent-strong: #4e50c4;
+  --color-accent-soft: #eef0fc;
 
   --color-navy: #0f2744;
   --color-ice: #eaf2fc;
@@ -58,21 +58,21 @@
 /* Dark "control room" theme                                           */
 /* ------------------------------------------------------------------ */
 .dark {
-  --color-canvas: #0b1424;
+  --color-canvas: #0b1024;
   --color-ink: #e6edf7;
   --color-ink-soft: #a6b3c7;
   --color-ink-faint: #5d6c82;
   --color-line: #1b2a3e;
 
-  --color-accent: #f97316;
-  --color-accent-strong: #fb923c;
-  --color-accent-soft: #2a1a0e;
+  --color-accent: #6f70e0;
+  --color-accent-strong: #b3b2ff;
+  --color-accent-soft: #211c47;
 
-  --color-navy: #1f3a5c;
+  --color-navy: #2a2e66;
   --color-ice: #12233b;
   --color-ice-strong: #1a3050;
 
-  --color-card: #121c2c;
+  --color-card: #131a34;
 
   /* Remap hardcoded light utilities to dark surfaces */
   --color-slate-50: #151f2f;
@@ -150,31 +150,56 @@ body {
   text-rendering: optimizeLegibility;
 }
 
+/* Soft lavender ambient glow behind the dark control room */
+.dark body {
+  background-image: radial-gradient(1100px 620px at 50% -8%, rgb(116 118 230 / 0.12), transparent 62%);
+}
+
 .font-mono {
   font-family: var(--font-mono);
 }
 
-/* Shared card surface */
+/* Shared card surface (glassmorphism — same recipe as the login card) */
 .card {
-  background: var(--color-card, #ffffff);
-  border: 1px solid var(--color-line);
+  position: relative;
+  background: rgba(255, 255, 255, 0.5);
+  -webkit-backdrop-filter: blur(40px) saturate(180%);
+  backdrop-filter: blur(40px) saturate(180%);
+  border: 1px solid rgb(15 23 42 / 0.08);
   border-radius: 20px;
-  padding: 20px;
-  box-shadow: 0 12px 40px -16px rgb(23 61 116 / 0.10);
+  padding: 24px;
+  box-shadow: 0 12px 40px -16px rgb(23 61 116 / 0.10), inset 0 1px 0 rgb(255 255 255 / 0.6);
   transition: box-shadow 0.25s ease, transform 0.25s ease, border-color 0.25s ease;
 }
 
+/* Top edge highlight (frosted glass) */
+.card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 32px;
+  right: 32px;
+  height: 1px;
+  background: linear-gradient(to right, transparent, rgb(100 116 139 / 0.35), transparent);
+  pointer-events: none;
+}
+
 .card-hover:hover {
-  box-shadow: 0 22px 48px -18px rgb(23 61 116 / 0.18);
+  box-shadow: 0 22px 48px -18px rgb(23 61 116 / 0.18), inset 0 1px 0 rgb(255 255 255 / 0.7);
   transform: translateY(-2px);
-  border-color: #d5e2f3;
+  border-color: rgb(213 226 243 / 0.7);
 }
 
 .dark .card {
-  box-shadow: 0 14px 40px -18px rgb(0 0 0 / 0.55);
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgb(255 255 255 / 0.09);
+  box-shadow: 0 0 0 1px rgb(140 140 255 / 0.06), 0 14px 40px -18px rgb(0 0 0 / 0.55), inset 0 1px 0 rgb(255 255 255 / 0.08);
+}
+.dark .card::before {
+  background: linear-gradient(to right, transparent, rgb(255 255 255 / 0.3), transparent);
 }
 .dark .card-hover:hover {
-  box-shadow: 0 24px 52px -20px rgb(0 0 0 / 0.65);
+  box-shadow: 0 0 0 1px rgb(150 150 255 / 0.12), 0 24px 52px -20px rgb(0 0 0 / 0.65), inset 0 1px 0 rgb(255 255 255 / 0.12);
   border-color: #2c3f58;
 }
 
@@ -191,13 +216,13 @@ body {
 }
 
 /* Translucent white surfaces (nav bar, HUD, map overlays) */
-.dark .bg-white\/95 { background-color: rgb(18 28 44 / 0.95); }
-.dark .bg-white\/90 { background-color: rgb(18 28 44 / 0.9); }
-.dark .bg-white\/85 { background-color: rgb(18 28 44 / 0.85); }
-.dark .bg-white\/80 { background-color: rgb(18 28 44 / 0.8); }
-.dark .bg-white\/75 { background-color: rgb(18 28 44 / 0.75); }
-.dark .bg-white\/70 { background-color: rgb(18 28 44 / 0.7); }
-.dark .bg-white { background-color: #16202f; }
+.dark .bg-white\/95 { background-color: rgb(19 26 52 / 0.95); }
+.dark .bg-white\/90 { background-color: rgb(19 26 52 / 0.9); }
+.dark .bg-white\/85 { background-color: rgb(19 26 52 / 0.85); }
+.dark .bg-white\/80 { background-color: rgb(19 26 52 / 0.8); }
+.dark .bg-white\/75 { background-color: rgb(19 26 52 / 0.75); }
+.dark .bg-white\/70 { background-color: rgb(19 26 52 / 0.7); }
+.dark .bg-white { background-color: #131a34; }
 .dark .border-white\/70 { border-color: rgb(255 255 255 / 0.12); }
 
 /* Hide scrollbars for horizontal nav */

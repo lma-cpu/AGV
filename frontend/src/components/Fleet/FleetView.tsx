@@ -2,8 +2,14 @@ import { useStore } from "../../stores/useStore";
 import { useState } from "react";
 import { BatteryCharging, Zap, RefreshCw, X, ChevronRight } from "lucide-react";
 import { isChargingOrRouting } from "../../helpers/battery";
-import { Card, CardTitle, PageHeader, StatusBadge, ProgressBar } from "../ui/ui";
+import { Card, CardTitle, PageHeader, StatusBadge, ProgressBar, GlowButton } from "../ui/ui";
 import { agvsOnly, cranesOnly } from "../../helpers/fleet";
+import { apiReq } from "../../api/request";
+
+interface ReplanResult {
+  path?: string[];
+  error?: string;
+}
 
 export default function FleetView() {
   const { fleet, selectAgv, searchQuery } = useStore();
@@ -25,21 +31,27 @@ export default function FleetView() {
   };
 
   const handleReplan = async (id: string) => {
-    const resp = await fetch(`/api/agv/${id}/replan`, { method: "POST" });
-    const data = await resp.json();
-    setActionMsg(data.path ? `Replanned — ${data.path.length - 1} hops` : `Error: ${data.error || "replan failed"}`);
-    if (data.path) setRoute(data.path);
+    try {
+      const data = await apiReq<ReplanResult>(`/api/agv/${id}/replan`, { method: "POST" });
+      setActionMsg(data.path ? `Replanned — ${data.path.length - 1} hops` : `Error: ${data.error || "replan failed"}`);
+      if (data.path) setRoute(data.path);
+    } catch (err) {
+      setActionMsg(err instanceof Error ? err.message : "replan failed");
+    }
   };
 
   const handleCharge = async (id: string) => {
-    const resp = await fetch(`/api/agv/${id}/replan`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ force_charge: true }),
-    });
-    const data = await resp.json();
-    setActionMsg(data.path ? `Routing to charger` : `Error: ${data.error || "charge reroute failed"}`);
-    if (data.path) setRoute(data.path);
+    try {
+      const data = await apiReq<ReplanResult>(`/api/agv/${id}/replan`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ force_charge: true }),
+      });
+      setActionMsg(data.path ? "Routing to charger" : `Error: ${data.error || "charge reroute failed"}`);
+      if (data.path) setRoute(data.path);
+    } catch (err) {
+      setActionMsg(err instanceof Error ? err.message : "charge reroute failed");
+    }
   };
 
   const filtered = searchQuery
@@ -213,10 +225,10 @@ export default function FleetView() {
 
             {/* Actions */}
             <div className="space-y-2">
-              <button onClick={() => handleReplan(selected.id)}
-                className="w-full flex items-center justify-center gap-1.5 text-xs font-mono bg-navy text-white py-2 rounded-xl hover:opacity-90 transition-all">
+              <GlowButton onClick={() => handleReplan(selected.id)}
+                className="w-full py-2 text-xs font-mono">
                 <RefreshCw className="w-3 h-3" /> Replan Route
-              </button>
+              </GlowButton>
               <button onClick={() => handleCharge(selected.id)}
                 className="w-full flex items-center justify-center gap-1.5 text-xs font-mono bg-accent-soft text-accent-strong py-2 rounded-xl hover:bg-accent/20 transition-all">
                 <Zap className="w-3 h-3" /> Send to Charge

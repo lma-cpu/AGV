@@ -1,5 +1,5 @@
-import { motion, useMotionValue, useTransform, animate } from "framer-motion";
-import { useEffect, useRef } from "react";
+import { motion, useMotionValue, useSpring, useTransform, animate } from "framer-motion";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
 /* ------------------------------------------------------------------ */
@@ -9,17 +9,47 @@ export function Card({
   children,
   className = "",
   hover = true,
+  tilt = false,
   style,
   id,
 }: {
   children: ReactNode;
   className?: string;
   hover?: boolean;
+  tilt?: boolean;
   style?: React.CSSProperties;
   id?: string;
 }) {
+  const rx = useSpring(0, { stiffness: 170, damping: 18 });
+  const ry = useSpring(0, { stiffness: 170, damping: 18 });
+  const cls = `card ${hover ? "card-hover" : ""} ${className}`;
+
+  const onMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    ry.set(((e.clientX - r.left) / r.width - 0.5) * 6);
+    rx.set(-((e.clientY - r.top) / r.height - 0.5) * 6);
+  };
+
+  const onLeave = () => {
+    rx.set(0);
+    ry.set(0);
+  };
+
+  if (tilt) {
+    return (
+      <motion.div
+        id={id}
+        className={cls}
+        style={{ rotateX: rx, rotateY: ry, transformPerspective: 900, ...style }}
+        onMouseMove={onMove}
+        onMouseLeave={onLeave}
+      >
+        {children}
+      </motion.div>
+    );
+  }
   return (
-    <div id={id} className={`card ${hover ? "card-hover" : ""} ${className}`} style={style}>
+    <div id={id} className={cls} style={style} onMouseMove={onMove} onMouseLeave={onLeave}>
       {children}
     </div>
   );
@@ -117,6 +147,52 @@ export function CountUp({
 }
 
 /* ------------------------------------------------------------------ */
+/* Glow button (gradient + outer glow + cursor-tracking highlight,    */
+/* matches the sign-in button on the login card)                      */
+/* ------------------------------------------------------------------ */
+export function GlowButton({
+  children,
+  className = "",
+  type = "button",
+  disabled = false,
+  onClick,
+}: {
+  children: ReactNode;
+  className?: string;
+  type?: "button" | "submit";
+  disabled?: boolean;
+  onClick?: (e: React.MouseEvent<HTMLButtonElement>) => void;
+}) {
+  const [glow, setGlow] = useState({ x: 0, y: 0, on: false });
+  return (
+    <motion.button
+      type={type}
+      disabled={disabled}
+      onClick={onClick}
+      whileHover={{ scale: 1.02 }}
+      whileTap={{ scale: 0.97 }}
+      transition={{ type: "spring", stiffness: 400, damping: 22 }}
+      onMouseMove={(e) => {
+        const r = e.currentTarget.getBoundingClientRect();
+        setGlow({ x: e.clientX - r.left, y: e.clientY - r.top, on: true });
+      }}
+      onMouseLeave={() => setGlow((v) => ({ ...v, on: false }))}
+      className={`group relative inline-flex items-center justify-center overflow-hidden rounded-xl bg-gradient-to-r from-indigo-500 to-violet-600 text-white font-semibold shadow-[0_12px_32px_-10px_rgba(99,102,241,0.6)] transition-shadow duration-300 ease-out hover:shadow-[0_16px_44px_-10px_rgba(129,140,248,0.85)] disabled:cursor-not-allowed disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/60 ${className}`}
+    >
+      <span
+        aria-hidden
+        className="pointer-events-none absolute inset-0 transition-opacity duration-300"
+        style={{
+          opacity: glow.on ? 1 : 0,
+          background: `radial-gradient(140px circle at ${glow.x}px ${glow.y}px, rgba(255,255,255,0.35), transparent 60%)`,
+        }}
+      />
+      <span className="relative z-10 flex items-center justify-center gap-1.5">{children}</span>
+    </motion.button>
+  );
+}
+
+/* ------------------------------------------------------------------ */
 /* Stat row                                                            */
 /* ------------------------------------------------------------------ */
 export function Stat({
@@ -133,7 +209,7 @@ export function Stat({
   tone?: "default" | "accent" | "blue" | "amber" | "red" | "green";
 }) {
   const tones: Record<string, string> = {
-    default: "bg-slate-50 text-slate-500",
+    default: "bg-slate-100 text-slate-600",
     accent: "bg-accent-soft text-accent-strong",
     blue: "bg-blue-50 text-blue-600",
     amber: "bg-amber-50 text-amber-600",
@@ -141,7 +217,7 @@ export function Stat({
     green: "bg-emerald-50 text-emerald-600",
   };
   return (
-    <div className="rounded-2xl bg-slate-50/70 border border-line px-3.5 py-3">
+    <div className="rounded-2xl bg-white/50 backdrop-blur-xl border border-line/70 shadow-[inset_0_1px_0_rgba(255,255,255,0.6)] dark:bg-white/[0.04] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] px-3.5 py-3">
       <div className="flex items-center gap-2">
         {icon && <span className={`p-1.5 rounded-lg ${tones[tone]}`}>{icon}</span>}
         <div className="min-w-0">
@@ -151,6 +227,67 @@ export function Stat({
         </div>
       </div>
     </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Scramble-in text (igloo-style heading reveal)                       */
+/* ------------------------------------------------------------------ */
+const SCRAMBLE_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*()<>/?";
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+}
+
+export function ScrambleText({
+  text,
+  className = "",
+  delay = 0,
+  duration = 480,
+}: {
+  text: string;
+  className?: string;
+  delay?: number;
+  duration?: number;
+}) {
+  const reduced = useMemo(() => prefersReducedMotion(), []);
+  const [out, setOut] = useState(() => {
+    if (prefersReducedMotion()) return text;
+    return text.replace(/[^ ]/g, () => SCRAMBLE_CHARS[Math.floor(Math.random() * SCRAMBLE_CHARS.length)]);
+  });
+
+  useEffect(() => {
+    if (reduced) {
+      setOut(text);
+      return;
+    }
+    let raf = 0;
+    let start: number | null = null;
+    const tick = (ts: number) => {
+      if (start === null) start = ts + delay * 1000;
+      const el = ts - start;
+      if (el < 0) {
+        raf = requestAnimationFrame(tick);
+        return;
+      }
+      const p = Math.min(1, el / duration);
+      const n = Math.floor(p * text.length);
+      let s = "";
+      for (let i = 0; i < text.length; i++) {
+        const c = text[i];
+        s += c === " " || i < n ? c : SCRAMBLE_CHARS[Math.floor(Math.random() * SCRAMBLE_CHARS.length)];
+      }
+      setOut(s);
+      raf = p < 1 ? requestAnimationFrame(tick) : 0;
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [text, delay, duration, reduced]);
+
+  return (
+    <span className={className} aria-label={text}>
+      {out}
+    </span>
   );
 }
 
@@ -169,10 +306,12 @@ export function PageHeader({
   right?: ReactNode;
 }) {
   return (
-    <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
+    <div className="flex flex-wrap items-end justify-between gap-4 mb-8">
       <div>
         {eyebrow && <div className="text-[10px] font-mono uppercase tracking-[0.16em] text-accent mb-1">{eyebrow}</div>}
-        <h1 className="text-2xl font-bold tracking-tight text-ink">{title}</h1>
+        <h1 className="text-2xl font-bold tracking-tight text-ink">
+          <ScrambleText text={title} />
+        </h1>
         {subtitle && <p className="text-sm text-ink-soft mt-1">{subtitle}</p>}
       </div>
       {right}
