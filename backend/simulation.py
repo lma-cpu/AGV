@@ -42,10 +42,10 @@ class SimConfig:
     reservation_margin_s: float = 6.0
     congestion_sensitivity: float = 0.15
     closed_edges: list[tuple[str, str]] = field(default_factory=list)
-    assignment_policy: str = "first_idle"  # first_idle | nearest | highest_battery | round_robin
-    task_mode: str = "none"  # none | list | arrival
+    assignment_policy: str = "prolog"  # first_idle | nearest | highest_battery | round_robin | prolog
+    task_mode: str = "arrival"  # none | list | arrival
     task_list: list[tuple[str, str]] = field(default_factory=list)
-    task_arrival_rate: float = 0.0  # tasks per sim-minute in arrival mode
+    task_arrival_rate: float = 1.0  # tasks per sim-minute (schema compat; generation is demand-driven)
     task_count: int = 12
     stall_detect_s: float = 300.0
     seed: Optional[int] = None
@@ -93,9 +93,12 @@ class Simulation:
         self.task_mode = cfg.task_mode
         self.stall_detect_s = cfg.stall_detect_s
         self._tasks_created = 0
-        self._next_arrival = 0.0
         self._tick_count = 0
         self._rr_index = 0
+
+        # Last Prolog dispatch round (decisions + rule chain) for the
+        # /api/prolog/status explain endpoint; None until a prolog run.
+        self._prolog_last: Optional[dict] = None
 
         # KPI accumulators (robust to event-log rotation, unlike log mining)
         self._depleted_at: dict[str, float] = {}
@@ -112,16 +115,10 @@ class Simulation:
 
         if self.task_mode == "list":
             self._create_tasks(cfg.task_list)
-        elif self.task_mode == "arrival" and cfg.task_arrival_rate > 0:
-            self._next_arrival = self._draw_arrival()
 
     # ------------------------------------------------------------------
     # Task generation
     # ------------------------------------------------------------------
-    def _draw_arrival(self) -> float:
-        rate_per_sec = self.config.task_arrival_rate / 60.0
-        return self.fleet.sim_time + self.rng.expovariate(rate_per_sec)
-
     def _create_tasks(self, pairs: list[tuple[str, str]]) -> None:
         for pickup, dropoff in pairs:
             self.task_mgr.create_task(pickup, dropoff, TaskPriority.NORMAL)
@@ -129,11 +126,26 @@ class Simulation:
             self.log_event("task_created", f"New task {self.task_mgr._counter:04d}: {pickup} → {dropoff}", "info")
 
     def _maybe_generate_tasks(self) -> None:
+        """Demand-driven generation: keep every idle AGV fed.
+
+        New tasks appear only while the fleet has spare capacity — whenever idle
+        AGVs outnumber pending tasks we top the backlog back up, so no idle AGV
+        waits for work. The total created is still capped by task_count so what-if
+        runs stay finite and deterministic.
+        """
         if self.task_mode != "arrival":
             return
         if self._tasks_created >= self.config.task_count:
             return
-        while self._next_arrival <= self.fleet.sim_time and self._tasks_created < self.config.task_count:
+        idle = [a for a in self.fleet.get_all_agvs() if not a.is_crane and a.status == AGVStatus.IDLE]
+        if not idle:
+            return
+        deficit = len(idle) - len(self.task_mgr.pending_tasks())
+        if deficit <= 0:
+            return
+        for _ in range(deficit):
+            if self._tasks_created >= self.config.task_count:
+                break
             pickup = self.rng.choice(PICKUP_NODES)
             dropoff = self.rng.choice(DROPOFF_NODES)
             for _ in range(5):
@@ -143,7 +155,6 @@ class Simulation:
             task = self.task_mgr.create_task(pickup, dropoff, TaskPriority.NORMAL)
             self._tasks_created += 1
             self.log_event("task_created", f"New task {task.id}: {pickup} → {dropoff}", "info")
-            self._next_arrival = self._draw_arrival()
 
     # ------------------------------------------------------------------
     # Events
@@ -203,6 +214,11 @@ class Simulation:
 
     def auto_assign_pending_tasks(self) -> None:
         pending_tasks = self.task_mgr.pending_tasks()
+        if not pending_tasks:
+            return
+        if self.assignment_policy == "prolog":
+            self._assign_via_prolog(pending_tasks)
+            return
         for task in pending_tasks:
             ordered = self._ordered_idle_agvs(task.pickup_node)
             if self.assignment_policy == "round_robin" and ordered:
@@ -216,6 +232,46 @@ class Simulation:
                     break
             if not assigned:
                 break
+
+    def _assign_via_prolog(self, pending_tasks) -> None:
+        """Dispatch pending tasks through the SWI-Prolog knowledge base.
+
+        One batched query per tick (fast enough at 10 Hz). Records the decision
+        + rule chain on self._prolog_last so the app can explain assignments.
+        Degrades to the "nearest" policy if SWI-Prolog is unavailable.
+        """
+        from .prolog import dispatch as prolog_dispatch
+
+        idle = self.fleet.idle_agvs()
+        if not idle:
+            self._prolog_last = {
+                "ok": False,
+                "error": "no idle AGVs",
+                "decisions": [],
+                "trace": {"candidates": [], "rejected": []},
+            }
+            return
+
+        # Pass the whole non-crane fleet so the KB (and the eligibility trace)
+        # can see why busy / low-battery AGVs are skipped.
+        agvs = [a for a in self.fleet.get_all_agvs() if not a.is_crane]
+        result = prolog_dispatch(agvs, pending_tasks, self.graph, self.config.battery_threshold)
+        self._prolog_last = result
+
+        if not result["ok"]:
+            self.log_event(
+                "prolog_unavailable",
+                f"Prolog dispatch unavailable ({result.get('error')}) — falling back to nearest",
+                "warning",
+            )
+            for task in pending_tasks:
+                for agv in self._ordered_idle_agvs(task.pickup_node):
+                    if self.assign_task_to_agv(task.id, agv.id, "prolog-fallback"):
+                        break
+            return
+
+        for decision in result["decisions"]:
+            self.assign_task_to_agv(decision["task_id"], decision["agv_id"], "prolog")
 
     def handle_low_battery_reassignment(self, task_id: str, low_battery_agv_id: str) -> None:
         task = self.task_mgr.get_task(task_id)

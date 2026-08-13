@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { Loader2, Play, RotateCw, Timer } from "lucide-react";
-import { Card, CardLabel, CardTitle, PageHeader, StatusBadge } from "../ui/ui";
+import { Card, CardLabel, CardTitle, PageHeader, StatusBadge, GlowButton } from "../ui/ui";
 import { useStore } from "../../stores/useStore";
 import { configureSim } from "../../api/sim";
+import { apiReq } from "../../api/request";
 import type { ScenarioSpec } from "../../types";
 
 const CHARGING_STATIONS = ["Charge-1", "Charge-2", "Charge-3", "Charge-4"];
@@ -16,7 +17,7 @@ const DEFAULT_SPEC: ScenarioSpec = {
   battery_drain_rate: 0.25,
   agv_speed: 2.0,
   algorithm: "astar",
-  assignment_policy: "first_idle",
+  assignment_policy: "prolog",
   congestion_sensitivity: 0.15,
   reservation_margin_s: 6.0,
   charging_stations: [...CHARGING_STATIONS],
@@ -56,8 +57,7 @@ export default function SimulationView() {
   const [taskListText, setTaskListText] = useState("QC-1,a-entry\nQC-2,e-entry\nQC-3,f-entry\nGate,Yard");
 
   useEffect(() => {
-    fetch("/api/settings")
-      .then((r) => r.json())
+    apiReq<{ simulation_speed?: number }>("/api/settings")
       .then((data) => setSpeed(data.simulation_speed ?? 1))
       .catch(() => {});
   }, []);
@@ -104,7 +104,7 @@ export default function SimulationView() {
   const changeSpeed = async (v: number) => {
     setSpeed(v);
     try {
-      await fetch("/api/settings", {
+      await apiReq("/api/settings", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ simulation_speed: v }),
@@ -163,7 +163,7 @@ export default function SimulationView() {
       />
 
       {error && (
-        <div className="mb-4 px-3 py-2 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-600 font-mono">
+        <div className="mb-4 px-3 py-2 rounded-xl bg-rose-50 border border-rose-500/30 text-xs text-rose-600 font-mono">
           {error}
         </div>
       )}
@@ -236,6 +236,7 @@ export default function SimulationView() {
                     ["nearest", "Nearest"],
                     ["highest_battery", "Highest battery"],
                     ["round_robin", "Round robin"],
+                    ["prolog", "Prolog dispatch"],
                   ]}
                   onChange={(v) => setSpec((s) => ({ ...s, assignment_policy: v as ScenarioSpec["assignment_policy"] }))}
                 />
@@ -250,12 +251,14 @@ export default function SimulationView() {
                 <SelectField
                   label="Mode"
                   value={spec.task_mode}
-                  options={[["arrival", "Stochastic arrival"], ["list", "Fixed list"]]}
+                  options={[["arrival", "Continuous"], ["list", "Fixed list"]]}
                   onChange={(v) => setSpec((s) => ({ ...s, task_mode: v as ScenarioSpec["task_mode"] }))}
                 />
                 {spec.task_mode === "arrival" ? (
                   <>
-                    <NumField label="Rate /min" value={spec.task_arrival_rate} min={0.1} max={30} step={0.5} onChange={(v) => setNum("task_arrival_rate", v)} />
+                    <div className="col-span-2 text-[11px] text-white/40">
+                      Tasks auto-generate while AGVs are idle, capped at Count.
+                    </div>
                     <NumField label="Count" value={spec.task_count} min={1} max={500} step={1} onChange={(v) => setNum("task_count", v)} />
                   </>
                 ) : null}
@@ -281,14 +284,14 @@ export default function SimulationView() {
               </div>
             </div>
 
-            <button
+            <GlowButton
               onClick={handleApply}
               disabled={busy}
-              className="w-full xl:col-span-2 flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-navy text-white text-xs font-semibold hover:opacity-90 transition-opacity disabled:opacity-50"
+              className="w-full xl:col-span-2 px-3 py-2.5 text-xs"
             >
               {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
               {busy ? "Reconfiguring…" : "Apply scenario to live app"}
-            </button>
+            </GlowButton>
           </div>
         </Card>
       </div>

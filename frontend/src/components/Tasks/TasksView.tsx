@@ -1,9 +1,11 @@
 import { useMemo, useState } from "react";
 import { ArrowRight, CheckCircle2, ClipboardList, MapPin, Plus, Timer, Truck } from "lucide-react";
 import { useStore } from "../../stores/useStore";
-import { Card, CardLabel, CardTitle, PageHeader, StatusBadge } from "../ui/ui";
-import type { Task } from "../../types";
+import { Card, CardLabel, CardTitle, PageHeader, StatusBadge, GlowButton } from "../ui/ui";
+import type { Task, TasksData } from "../../types";
 import { agvsOnly } from "../../helpers/fleet";
+import { apiReq } from "../../api/request";
+import PrologReasoningCard from "./PrologReasoningCard";
 
 const PRIORITY_RANK: Record<string, number> = { emergency: 0, high: 1, normal: 2, low: 3 };
 
@@ -43,8 +45,7 @@ export default function TasksView() {
 
   const refreshTasks = async () => {
     try {
-      const res = await fetch("/api/tasks");
-      if (res.ok) setTasks(await res.json());
+      setTasks(await apiReq<TasksData>("/api/tasks"));
     } catch {
       // ignore; websocket state updates keep the store fresh
     }
@@ -88,15 +89,13 @@ export default function TasksView() {
     }
     setCreating(true);
     try {
-      const res = await fetch("/api/tasks", {
+      const created = await apiReq<Task>("/api/tasks", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ pickup_node: pickup, dropoff_node: dropoff, priority }),
       });
-      if (!res.ok) throw new Error("create failed");
-      const created = await res.json();
       if (formAgvId) {
-        await fetch(`/api/tasks/${created.id}/assign`, {
+        await apiReq(`/api/tasks/${created.id}/assign`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ agv_id: formAgvId }),
@@ -118,12 +117,11 @@ export default function TasksView() {
     const agvId = assignAgv || assignableAgvs[0]?.id;
     if (!agvId) return;
     try {
-      const res = await fetch(`/api/tasks/${taskId}/assign`, {
+      await apiReq(`/api/tasks/${taskId}/assign`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ agv_id: agvId }),
       });
-      if (!res.ok) throw new Error("assign failed");
       setAssignTaskId(null);
       setAssignAgv("");
       await refreshTasks();
@@ -209,13 +207,13 @@ export default function TasksView() {
 
             {formError && <div className="text-[10px] font-mono text-rose-500">{formError}</div>}
 
-            <button
+            <GlowButton
               onClick={createTask}
               disabled={creating}
-              className="w-full flex items-center justify-center gap-1.5 text-xs font-mono bg-navy text-white py-2 rounded-xl hover:opacity-90 transition-all disabled:opacity-40"
+              className="w-full py-2 text-xs font-mono"
             >
               <Plus className="w-3.5 h-3.5" /> {creating ? "Creating…" : "Create Task"}
-            </button>
+            </GlowButton>
           </div>
         </Card>
 
@@ -288,6 +286,10 @@ export default function TasksView() {
             ))}
           </div>
         </Card>
+      </div>
+
+      <div className="mt-4">
+        <PrologReasoningCard />
       </div>
     </div>
   );
@@ -374,13 +376,13 @@ function PendingRow({
                 <option key={a.id} value={a.id} className="bg-navy text-ink">{a.id} · {a.battery.toFixed(0)}%</option>
               ))}
             </select>
-            <button
+            <GlowButton
               onClick={onAssign}
               disabled={agvs.length === 0}
-              className="px-3 py-1.5 rounded-lg bg-accent text-white text-[11px] font-medium disabled:opacity-40"
+              className="px-3 py-1.5 rounded-lg text-[11px]"
             >
               Assign
-            </button>
+            </GlowButton>
             <button
               onClick={onToggle}
               className="px-2 py-1.5 rounded-lg text-[11px] font-mono text-ink-faint hover:bg-white/10 border border-line/60"
@@ -389,12 +391,12 @@ function PendingRow({
             </button>
           </>
         ) : (
-          <button
+          <GlowButton
             onClick={onToggle}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-navy text-white text-[11px] font-medium hover:opacity-90 transition-all"
+            className="px-3 py-1.5 rounded-lg text-[11px]"
           >
             <Truck className="w-3 h-3" /> Assign AGV
-          </button>
+          </GlowButton>
         )}
       </div>
     </div>

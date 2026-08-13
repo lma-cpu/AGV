@@ -66,6 +66,56 @@ export interface TasksData {
   completed: Task[];
 }
 
+/* ------------------------------------------------------------------ */
+/* Prolog dispatch trace                                               */
+/* ------------------------------------------------------------------ */
+
+export interface PrologDecision {
+  task_id: string;
+  agv_id: string;
+  battery: number;
+  node: string;
+  distance: number;
+  pickup: string;
+  priority: number;
+}
+
+export interface PrologCandidate {
+  task_id: string;
+  agv_id: string;
+  battery: number;
+  status: string;
+  distance: number;
+}
+
+export interface PrologRejected {
+  task_id: string;
+  agv_id: string;
+  battery: number;
+  floor: number;
+  distance: number;
+  reason: string;
+}
+
+export interface PrologTrace {
+  candidates: PrologCandidate[];
+  rejected: PrologRejected[];
+}
+
+export interface PrologLastDispatch {
+  ok: boolean;
+  decisions: PrologDecision[];
+  trace: PrologTrace;
+  elapsed_ms: number;
+  error: string | null;
+}
+
+export interface PrologStatus {
+  available: boolean;
+  assignment_policy: string;
+  last_dispatch: PrologLastDispatch | null;
+}
+
 export type ViewType = "dashboard" | "fleet" | "tasks" | "yard" | "analytics" | "reports" | "simulation" | "settings";
 
 /* ------------------------------------------------------------------ */
@@ -114,7 +164,7 @@ export interface ScenarioSpec {
   battery_drain_rate: number;
   agv_speed: number;
   algorithm: "astar" | "dijkstra";
-  assignment_policy: "first_idle" | "nearest" | "highest_battery" | "round_robin";
+  assignment_policy: "first_idle" | "nearest" | "highest_battery" | "round_robin" | "prolog";
   congestion_sensitivity: number;
   reservation_margin_s: number;
   charging_stations: string[];

@@ -34,7 +34,7 @@ from .simulation import Simulation, SimConfig
 ENGINE_VERSION = "1.0.0"
 
 VALID_ALGORITHMS = ("astar", "dijkstra")
-VALID_POLICIES = ("first_idle", "nearest", "highest_battery", "round_robin")
+VALID_POLICIES = ("first_idle", "nearest", "highest_battery", "round_robin", "prolog")
 VALID_TASK_MODES = ("list", "arrival")
 TERMINATION_REASONS = ("all_completed", "time_cap", "stalled")
 
@@ -52,7 +52,7 @@ class ScenarioSpec(BaseModel):
     battery_drain_rate: float = Field(default=0.25, ge=0.01, le=5.0)
     agv_speed: float = Field(default=2.0, ge=0.5, le=8.0)
     algorithm: str = Field(default="astar", pattern="^(astar|dijkstra)$")
-    assignment_policy: str = Field(default="first_idle", pattern="^(first_idle|nearest|highest_battery|round_robin)$")
+    assignment_policy: str = Field(default="prolog", pattern="^(first_idle|nearest|highest_battery|round_robin|prolog)$")
     congestion_sensitivity: float = Field(default=0.15, ge=0.0, le=1.0)
     reservation_margin_s: float = Field(default=6.0, ge=0.0, le=60.0)
     charging_stations: list[str] = Field(
@@ -619,21 +619,41 @@ class ScenarioPlanner:
 
     # -- baseline -------------------------------------------------------
     def baseline_spec(self) -> ScenarioSpec:
-        """Derive a spec from the live simulation so AI 'what-if' questions start from reality."""
+        """Derive a spec from the live simulation so AI 'what-if' questions start from reality.
+
+        Carries over the live fleet composition, charging/routing knobs, the task
+        mode and its parameters, so a delta against the baseline means a delta
+        against what is actually running.
+        """
         live = self.live
         defaults = ScenarioSpec()
         if live is None:
             return defaults
+        cfg = live.config
         station_ids = [s for s in live.graph.nodes if live.graph.nodes[s].node_type == "charging"]
-        return ScenarioSpec(
-            fleet_size=sum(1 for a in live.fleet.agvs.values() if not a.is_crane),
-            crane_count=sum(1 for a in live.fleet.agvs.values() if a.is_crane),
-            battery_threshold=live.fleet.charge_return_threshold,
-            charge_rate=live.fleet.charge_rate_per_sec,
-            battery_drain_rate=live.fleet.battery_drain_rate_per_sec,
-            algorithm=live.fleet.search_algorithm,
-            charging_stations=station_ids,
-        )
+        data = defaults.model_dump()
+        data.update({
+            "fleet_size": sum(1 for a in live.fleet.agvs.values() if not a.is_crane),
+            "crane_count": sum(1 for a in live.fleet.agvs.values() if a.is_crane),
+            "battery_threshold": live.fleet.charge_return_threshold,
+            "charge_rate": live.fleet.charge_rate_per_sec,
+            "battery_drain_rate": live.fleet.battery_drain_rate_per_sec,
+            "agv_speed": cfg.agv_speed,
+            "algorithm": live.fleet.search_algorithm,
+            "assignment_policy": cfg.assignment_policy,
+            "congestion_sensitivity": cfg.congestion_sensitivity,
+            "reservation_margin_s": cfg.reservation_margin_s,
+            "charging_stations": station_ids,
+            "closed_edges": [list(e) for e in cfg.closed_edges],
+        })
+        if cfg.task_mode == "list":
+            data["task_mode"] = "list"
+            data["task_list"] = [list(p) for p in cfg.task_list]
+        elif cfg.task_mode == "arrival":
+            data["task_mode"] = "arrival"
+            data["task_arrival_rate"] = max(cfg.task_arrival_rate, 0.01)
+            data["task_count"] = cfg.task_count
+        return ScenarioSpec.model_validate(data)
 
 
 def _comparison_row(sid: str, result: dict, label: str = "") -> dict:
