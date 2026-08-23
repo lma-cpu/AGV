@@ -239,7 +239,7 @@ export default function LoginView() {
                   <button
                     type="submit"
                     disabled={busy || booting || !username || !password}
-                    className="flex w-full items-center justify-center gap-2 rounded-lg bg-accent py-3 text-sm font-semibold text-white transition-colors hover:bg-accent-strong disabled:cursor-not-allowed disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+                    className="btn-primary flex w-full items-center justify-center gap-2 rounded-lg py-3 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
                   >
                     {booting ? (
                       <Loader2 className="h-4 w-4 animate-spin" />

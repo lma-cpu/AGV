@@ -140,7 +140,7 @@ function NavItem({
       {active && (
         <motion.span
           layoutId="nav-pill"
-          className="absolute inset-0 rounded-lg bg-accent"
+          className="nav-pill-active absolute inset-0 rounded-lg"
           transition={{ type: "spring", stiffness: 400, damping: 32 }}
         />
       )}
@@ -281,7 +281,7 @@ export default function TopNav() {
                 aria-current={view === v ? "page" : undefined}
                 className={`px-3 py-1.5 rounded-lg text-[11px] font-medium whitespace-nowrap transition-colors ${
                   view === v
-                    ? "bg-accent text-white"
+                    ? "nav-pill-active text-white"
                     : "text-ink-soft"
                 }`}
               >
@@ -304,7 +304,7 @@ export default function TopNav() {
                 aria-label="Search"
                 aria-expanded={searchOpen}
                 className={`w-9 h-9 rounded-xl flex items-center justify-center transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 ${
-                  searchOpen ? "bg-accent text-white" : "text-ink-soft hover:bg-slate-100"
+                  searchOpen ? "nav-pill-active text-white" : "text-ink-soft hover:bg-slate-100"
                 }`}
               >
                 <Search className="w-4 h-4" />
@@ -482,7 +482,7 @@ export default function TopNav() {
             aria-label="Settings"
             aria-current={view === "settings" ? "page" : undefined}
             className={`hidden sm:flex w-9 h-9 rounded-xl items-center justify-center transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 ${
-              view === "settings" ? "bg-accent text-white" : "text-ink-soft hover:bg-slate-100"
+              view === "settings" ? "nav-pill-active text-white" : "text-ink-soft hover:bg-slate-100"
             }`}
           >
             <Settings className="w-4 h-4" />
@@ -509,7 +509,7 @@ export default function TopNav() {
             aria-expanded={aiChatOpen}
             title="AI assistant"
             className={`relative w-9 h-9 rounded-xl flex items-center justify-center transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 ${
-              aiChatOpen ? "bg-accent text-white" : "text-ink-soft hover:bg-slate-100"
+              aiChatOpen ? "nav-pill-active text-white" : "text-ink-soft hover:bg-slate-100"
             }`}
           >
             <Bot className="w-4 h-4" />

@@ -6,20 +6,18 @@
   --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
 
-  /* "Deep Harbor" — teal-tinted surfaces, single mint-signal accent.
-     Semantic state stays amber/emerald/rose; accent means
-     selection/action and nothing else (ops-console doctrine). */
-  --color-canvas: #f2f6f4;
-  --color-ink: #12211d;
-  --color-ink-soft: #48584f;
-  --color-ink-faint: #66756c;
-  --color-line: #dfe7e3;
+  /* "Classic Harbor" — the original icy-blue / periwinkle palette (521c3f5). */
+  --color-canvas: #eef4fb;
+  --color-ink: #0f172a;
+  --color-ink-soft: #5b6b81;
+  --color-ink-faint: #94a3b8;
+  --color-line: #e6edf7;
 
-  --color-accent: #0a8f66;
-  --color-accent-strong: #056a4b;
-  --color-accent-soft: #dff1e9;
+  --color-accent: #6d6ee8;
+  --color-accent-strong: #4e50c4;
+  --color-accent-soft: #eef0fc;
 
-  --color-navy: #10322a;
+  --color-navy: #0f2744;
 }
 
 /* 2D PortMap palette */
@@ -58,19 +56,19 @@
 /* Dark "control room" theme                                           */
 /* ------------------------------------------------------------------ */
 .dark {
-  --color-canvas: #0d1413;
-  --color-ink: #dde8e4;
-  --color-ink-soft: #97aaa3;
-  --color-ink-faint: #6b7c75;
-  --color-line: #1f2b28;
+  --color-canvas: #0b1024;
+  --color-ink: #e6edf7;
+  --color-ink-soft: #a6b3c7;
+  --color-ink-faint: #5d6c82;
+  --color-line: #1b2a3e;
 
-  --color-accent: #2fbf8f;
-  --color-accent-strong: #6fe0bd;
-  --color-accent-soft: #10312a;
+  --color-accent: #6f70e0;
+  --color-accent-strong: #b3b2ff;
+  --color-accent-soft: #211c47;
 
-  --color-navy: #12352c;
+  --color-navy: #2a2e66;
 
-  --color-card: #121a18;
+  --color-card: #131a34;
 
   /* Remap hardcoded light utilities to dark surfaces */
   --color-slate-50: #151f2f;
@@ -131,6 +129,206 @@
   --map-waypoint: #3c4d67;
   --map-congestion-0: #243448;
   --chart-track: #1c2a3c;
+}
+
+/* ------------------------------------------------------------------ */
+/* Alternate schemes: "Production" restores the deployed build look    */
+/* (frosted glass cards, ambient edge glows, gradient primaries);      */
+/* "Deep Harbor" recolors that treatment in its mint signal palette.   */
+/* "Dry Dock" opts into Deep Harbor's tokens WITHOUT the effects —     */
+/* it shares the token block below but matches none of the surface     */
+/* rules here, so it stays flat/solid.                                 */
+/* ------------------------------------------------------------------ */
+.app-glow-blobs {
+  display: none;
+}
+:is([data-scheme="deep-harbor"], [data-scheme="production"]) .app-glow-blobs {
+  display: block;
+}
+
+/* Ambient glow hues per scheme + mode — consumed by App.tsx blobs. */
+[data-scheme="production"] {
+  --blob-1: rgb(109 110 232 / 0.25);
+  --blob-2: rgb(59 130 246 / 0.15);
+  --blob-3: rgb(15 93 122 / 0.25);
+  --blob-4: rgb(109 40 217 / 0.2);
+}
+.dark[data-scheme="production"] {
+  --blob-1: rgb(74 79 214 / 0.2);
+  --blob-2: rgb(74 79 214 / 0.15);
+  --blob-3: rgb(15 93 122 / 0.25);
+  --blob-4: rgb(109 40 217 / 0.15);
+}
+[data-scheme="deep-harbor"] {
+  --blob-1: rgb(16 185 129 / 0.22);
+  --blob-2: rgb(20 184 166 / 0.16);
+  --blob-3: rgb(15 118 110 / 0.22);
+  --blob-4: rgb(5 150 105 / 0.18);
+}
+.dark[data-scheme="deep-harbor"] {
+  --blob-1: rgb(16 185 129 / 0.16);
+  --blob-2: rgb(20 184 166 / 0.12);
+  --blob-3: rgb(15 118 110 / 0.22);
+  --blob-4: rgb(5 150 105 / 0.14);
+}
+:is([data-scheme="deep-harbor"], [data-scheme="production"]) .card {
+  background: rgba(255, 255, 255, 0.5);
+  -webkit-backdrop-filter: blur(40px) saturate(180%);
+  backdrop-filter: blur(40px) saturate(180%);
+  border-radius: 20px;
+  padding: 24px;
+  border-color: rgb(15 23 42 / 0.08);
+  box-shadow: 0 12px 40px -16px rgb(23 61 116 / 0.10), inset 0 1px 0 rgb(255 255 255 / 0.6);
+}
+.dark:is([data-scheme="deep-harbor"], [data-scheme="production"]) .card {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgb(255 255 255 / 0.09);
+  box-shadow: 0 0 0 1px rgb(140 140 255 / 0.06), 0 14px 40px -18px rgb(0 0 0 / 0.55), inset 0 1px 0 rgb(255 255 255 / 0.08);
+}
+:is([data-scheme="deep-harbor"], [data-scheme="production"]) .card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 32px;
+  right: 32px;
+  height: 1px;
+  background: linear-gradient(to right, transparent, rgb(100 116 139 / 0.35), transparent);
+  pointer-events: none;
+}
+.dark:is([data-scheme="deep-harbor"], [data-scheme="production"]) .card::before {
+  background: linear-gradient(to right, transparent, rgb(255 255 255 / 0.3), transparent);
+}
+:is([data-scheme="deep-harbor"], [data-scheme="production"]) .card-hover:hover {
+  box-shadow: 0 22px 48px -18px rgb(23 61 116 / 0.18), inset 0 1px 0 rgb(255 255 255 / 0.7);
+  transform: translateY(-2px);
+  border-color: rgb(213 226 243 / 0.7);
+}
+.dark:is([data-scheme="deep-harbor"], [data-scheme="production"]) .card-hover:hover {
+  box-shadow: 0 0 0 1px rgb(150 150 255 / 0.12), 0 24px 52px -20px rgb(0 0 0 / 0.65), inset 0 1px 0 rgb(255 255 255 / 0.12);
+  border-color: #2c3f58;
+}
+[data-scheme="deep-harbor"] .card-hover:hover {
+  border-color: rgb(190 216 205 / 0.8);
+}
+.dark[data-scheme="deep-harbor"] .card-hover:hover {
+  border-color: #273b35;
+}
+/* Primary CTA: flat accent by default; gradient + glow under the      */
+/* alternate schemes, tinted per scheme.                               */
+.btn-primary {
+  background: var(--color-accent);
+  transition: box-shadow 0.3s ease, filter 0.15s ease;
+}
+.btn-primary:hover {
+  filter: brightness(1.08);
+}
+[data-scheme="production"] .btn-primary {
+  background: linear-gradient(to right, #6366f1, #7c3aed);
+  box-shadow: 0 12px 32px -10px rgba(99, 102, 241, 0.6);
+  filter: none;
+}
+[data-scheme="production"] .btn-primary:hover {
+  box-shadow: 0 16px 44px -10px rgba(129, 140, 248, 0.85);
+}
+[data-scheme="deep-harbor"] .btn-primary {
+  background: linear-gradient(to right, #0a8f66, #0ea47a);
+  box-shadow: 0 12px 32px -10px rgba(10, 143, 102, 0.55);
+  filter: none;
+}
+[data-scheme="deep-harbor"] .btn-primary:hover {
+  box-shadow: 0 16px 44px -10px rgba(47, 191, 143, 0.7);
+}
+.nav-pill-active {
+  background: var(--color-accent);
+}
+/* Frosted chips / panels — the other half of the deployed look. */
+:is([data-scheme="deep-harbor"], [data-scheme="production"]) .chip {
+  background: rgba(255, 255, 255, 0.85);
+  backdrop-filter: blur(8px);
+}
+.dark:is([data-scheme="deep-harbor"], [data-scheme="production"]) .chip {
+  background: rgba(18, 28, 44, 0.85);
+}
+:is([data-scheme="deep-harbor"], [data-scheme="production"]) .stat-tile {
+  background: rgba(255, 255, 255, 0.5);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  backdrop-filter: blur(20px) saturate(160%);
+  border-color: rgb(15 23 42 / 0.07);
+  border-radius: 16px;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.6);
+}
+.dark:is([data-scheme="deep-harbor"], [data-scheme="production"]) .stat-tile {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgb(255 255 255 / 0.08);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08);
+}
+:is([data-scheme="deep-harbor"], [data-scheme="production"]) .glass-chip {
+  background: rgba(255, 255, 255, 0.75);
+  -webkit-backdrop-filter: blur(24px);
+  backdrop-filter: blur(24px);
+  border-color: rgb(255 255 255 / 0.7);
+  box-shadow: 0 18px 44px -22px rgba(15, 39, 68, 0.45);
+}
+.dark:is([data-scheme="deep-harbor"], [data-scheme="production"]) .glass-chip {
+  background: rgba(19, 26, 52, 0.75);
+  border-color: rgb(255 255 255 / 0.12);
+  box-shadow: none;
+}
+/* Deep Harbor tints its translucent dark surfaces green-black instead
+   of navy so the frost doesn't read blue against the teal canvas. */
+.dark[data-scheme="deep-harbor"] .glass-chip {
+  background: rgba(18, 26, 24, 0.78);
+}
+:is([data-scheme="deep-harbor"], [data-scheme="production"]) .glass-panel {
+  background: rgba(255, 255, 255, 0.7);
+  -webkit-backdrop-filter: blur(32px);
+  backdrop-filter: blur(32px);
+  border-radius: 16px;
+  border-color: rgb(15 23 42 / 0.08);
+  box-shadow: 0 24px 60px -20px rgba(23, 61, 116, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.6);
+}
+.dark:is([data-scheme="deep-harbor"], [data-scheme="production"]) .glass-panel {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgb(255 255 255 / 0.09);
+  box-shadow: 0 24px 60px -20px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+[data-scheme="production"] .nav-pill-active {
+  background: linear-gradient(to right, #6366f1, #7c3aed);
+  box-shadow: 0 10px 26px -8px rgba(99, 102, 241, 0.85);
+}
+[data-scheme="deep-harbor"] .nav-pill-active {
+  background: linear-gradient(to right, #0a8f66, #0ea47a);
+  box-shadow: 0 10px 26px -8px rgba(10, 143, 102, 0.75);
+}
+
+/* Alternate schemes: "Deep Harbor" (teal-black / mint signal) and      */
+/* "Dry Dock" (same tokens, flat — no glass, glows or gradients).       */
+/* Opt in via [data-scheme] on <html> — see Settings.                   */
+/* Deep Harbor additionally inherits the shared alternate-scheme        */
+/* surface treatment above; Dry Dock matches none of those rules.       */
+/* ------------------------------------------------------------------ */
+:is([data-scheme="deep-harbor"], [data-scheme="dry-dock"]) {
+  --color-canvas: #f2f6f4;
+  --color-ink: #12211d;
+  --color-ink-soft: #48584f;
+  --color-ink-faint: #66756c;
+  --color-line: #dfe7e3;
+  --color-accent: #0a8f66;
+  --color-accent-strong: #056a4b;
+  --color-accent-soft: #dff1e9;
+  --color-navy: #10322a;
+}
+.dark:is([data-scheme="deep-harbor"], [data-scheme="dry-dock"]) {
+  --color-canvas: #0d1413;
+  --color-ink: #dde8e4;
+  --color-ink-soft: #97aaa3;
+  --color-ink-faint: #6b7c75;
+  --color-line: #1f2b28;
+  --color-accent: #2fbf8f;
+  --color-accent-strong: #6fe0bd;
+  --color-accent-soft: #10312a;
+  --color-navy: #12352c;
+  --color-card: #121a18;
 }
 
 /* A* search visualization: explored edges fade once the search completes */

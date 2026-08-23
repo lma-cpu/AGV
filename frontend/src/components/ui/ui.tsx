@@ -149,7 +149,7 @@ export function GlowButton({
       type={type}
       disabled={disabled}
       onClick={onClick}
-      className={`inline-flex items-center justify-center gap-1.5 rounded-lg bg-accent text-white text-sm font-semibold transition-colors duration-150 hover:bg-accent-strong disabled:cursor-not-allowed disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 ${className}`}
+      className={`btn-primary inline-flex items-center justify-center gap-1.5 rounded-lg text-white text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 ${className}`}
     >
       {children}
     </button>
@@ -190,7 +190,7 @@ export function Stat({
   return (
     <div
       title={label}
-      className="rounded-xl border border-line bg-white shadow-[0_1px_2px_rgb(15_23_42/0.04)] px-3.5 py-3 dark:bg-[var(--color-card)]"
+      className="stat-tile rounded-xl border border-line bg-white px-3.5 py-3 dark:bg-[var(--color-card)]"
     >
       <div className="flex items-center gap-2.5">
         {icon && (

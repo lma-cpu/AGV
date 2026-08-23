@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useWebSocket } from "./hooks/useWebSocket";
+import { initColorScheme } from "./helpers/scheme";
 import { useStore } from "./stores/useStore";
 import { useAuth } from "./stores/useAuth";
 import { getAuthStatus, getMe } from "./api/auth";
@@ -50,6 +51,14 @@ function AppShell() {
   const reducedMotion = prefersReducedMotion();
   return (
     <div className="relative min-h-screen w-full bg-canvas text-ink antialiased">
+      {/* Ambient edge glows — rendered under alternate schemes; hues come
+          from the --blob-* vars defined per scheme in index.css. */}
+      <div className="app-glow-blobs pointer-events-none absolute inset-0" aria-hidden>
+        <div className="absolute -top-40 left-1/2 h-[34rem] w-[54rem] -translate-x-1/2 rounded-full bg-[var(--blob-1)] blur-[120px]" />
+        <div className="absolute left-1/2 top-1/2 h-[26rem] w-[40rem] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[var(--blob-2)] blur-[110px]" />
+        <div className="absolute -bottom-48 -left-40 h-[30rem] w-[30rem] rounded-full bg-[var(--blob-3)] blur-[110px]" />
+        <div className="absolute -right-40 top-1/3 h-[28rem] w-[28rem] rounded-full bg-[var(--blob-4)] blur-[120px]" />
+      </div>
       <TopNav />
       {/* The dashboard hero runs edge-to-edge behind the floating nav; the
           other views need top padding so they clear it. */}
@@ -81,6 +90,12 @@ function App() {
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
   }, [dark]);
+
+  // Color scheme (classic / deep-harbor) — applied pre-render and kept in
+  // sync with the Settings control via a window event.
+  useEffect(() => {
+    initColorScheme();
+  }, []);
 
   useEffect(() => {
     const init = async () => {
