@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   BatteryCharging,
@@ -7,16 +7,18 @@ import {
   Download,
   LifeBuoy,
   OctagonX,
+  Printer,
   Repeat,
   X,
 } from "lucide-react";
 import { useStore } from "../../stores/useStore";
 import { Card, CardLabel, CardTitle, PageHeader, StatusBadge, ProgressBar, GlowButton, MiniStat } from "../ui/ui";
-import { formatUtc } from "../../helpers/time";
+import { formatUtc, formatSimClock } from "../../helpers/time";
 import { focusEventTarget } from "../../helpers/events";
 import { DEFAULT_LOW_BATTERY_THRESHOLD } from "../../helpers/battery";
 import type { LogEvent, Task } from "../../types";
 import { agvsOnly } from "../../helpers/fleet";
+import { apiReq } from "../../api/request";
 
 type ReportKey = "battery" | "tasks";
 
@@ -113,7 +115,7 @@ function fmtDur(s: number): string {
 }
 
 export default function ReportsView() {
-  const { fleet, events, tasks, graph, kpis, simTime, activeSpec, pushToast } = useStore();
+  const { fleet, events, tasks, graph, kpis, simTime, activeSpec, engineVersion, pushToast } = useStore();
   const [open, setOpen] = useState<ReportKey[]>([]);
   const [winKey, setWinKey] = useState("all");
   // Stamp of the most recent CSV generation. It updates on every download —
@@ -207,6 +209,96 @@ export default function ReportsView() {
     });
   }, [events, simTime, winKey]);
   const exceptionTotal = exceptionRows.reduce((s, g) => s + g.count, 0);
+
+  // ------------------------------------------------------------------
+  // Full-run exception report (CSV + print). The card above reads the live
+  // ~50-event buffer; these pull the backend's dedicated long exception log
+  // so "entire run" is truthful.
+  // ------------------------------------------------------------------
+  const [logLoading, setLogLoading] = useState(false);
+  const [printRows, setPrintRows] = useState<LogEvent[] | null>(null);
+
+  const loadFullExceptions = async (): Promise<LogEvent[] | null> => {
+    setLogLoading(true);
+    try {
+      const data = await apiReq<{ events: LogEvent[] }>("/api/events?kind=exceptions&limit=2000");
+      return data.events ?? [];
+    } catch {
+      pushToast("Could not load the full exception log — is the backend running?", "error");
+      return null;
+    } finally {
+      setLogLoading(false);
+    }
+  };
+
+  /** Group any event list by the exception taxonomy + an "Other" bucket. */
+  const summarizeExceptions = (rows: LogEvent[]) => {
+    const asc = [...rows].sort((a, b) => a.timestamp - b.timestamp);
+    const groups = EXCEPTION_GROUPS.map((g) => ({ label: g.label, match: g.match, events: [] as LogEvent[] }));
+    const other = { label: "Other warnings", match: () => true, events: [] as LogEvent[] };
+    for (const ev of asc) {
+      const hit = groups.find((g) => g.match(ev.type));
+      (hit ?? other).events.push(ev);
+    }
+    return [...groups, other]
+      .filter((g) => g.events.length > 0)
+      .map((g) => ({
+        label: g.label,
+        count: g.events.length,
+        first: g.events[0],
+        last: g.events[g.events.length - 1],
+        agvs: [...new Set(g.events.map((e) => e.agv_id).filter(Boolean))],
+      }));
+  };
+
+  const exportExceptionsCsv = async () => {
+    const rows = await loadFullExceptions();
+    if (!rows) return;
+    const stamp = nowISO();
+    setGeneratedAt(stamp);
+    const lines = [
+      "Exceptions Report",
+      `Generated,${stamp}`,
+      "Window,entire run (simulation)",
+      `Scenario,${activeSpec?.name ?? "Live"}`,
+      `Sim duration,${formatSimClock(simTime)}`,
+      "",
+      "Type,Count,First seen,Last seen,AGVs affected",
+      ...summarizeExceptions(rows).map((g) =>
+        csvRow(g.label, g.count, formatUtc(g.first.timestamp), formatUtc(g.last.timestamp), g.agvs.join(" "))
+      ),
+      "",
+      "Timestamp (sim s),UTC,Severity,Type,AGV,Message",
+      ...[...rows]
+        .sort((a, b) => a.timestamp - b.timestamp)
+        .map((ev) => csvRow(ev.timestamp, formatUtc(ev.timestamp), ev.severity, ev.type, ev.agv_id, ev.message)),
+    ];
+    downloadText("exceptions-report.csv", lines.join("\n"));
+    pushToast("Full-run exceptions exported as CSV.", "success");
+  };
+
+  useEffect(() => {
+    if (!printRows) return;
+    // Let the print sheet commit before opening the dialog.
+    const raf = requestAnimationFrame(() => window.print());
+    const after = () => setPrintRows(null);
+    window.addEventListener("afterprint", after);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("afterprint", after);
+    };
+  }, [printRows]);
+
+  const printExceptions = async () => {
+    const rows = await loadFullExceptions();
+    if (rows) setPrintRows(rows);
+  };
+
+  const printSummary = useMemo(() => (printRows ? summarizeExceptions(printRows) : []), [printRows]);
+  const printChrono = useMemo(
+    () => (printRows ? [...printRows].sort((a, b) => a.timestamp - b.timestamp) : []),
+    [printRows]
+  );
 
   // CSV builders take the generation stamp at call time so downloads are
   // stamped when they actually happen, not when the page was mounted.
@@ -345,7 +437,27 @@ export default function ReportsView() {
                 <CardTitle className="mt-0.5">Exceptions</CardTitle>
               </div>
             </div>
-            <StatusBadge label={`${exceptionTotal} in window`} tone={exceptionTotal > 0 ? "red" : "green"} />
+            <div className="flex items-center gap-1.5">
+              <button
+                onClick={exportExceptionsCsv}
+                disabled={logLoading}
+                title="Download full-run exceptions as CSV"
+                aria-label="Export full-run exceptions as CSV"
+                className="w-7 h-7 rounded-lg border border-line flex items-center justify-center text-ink-faint hover:text-ink hover:bg-slate-100 transition-colors disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
+              >
+                <Download className="w-3.5 h-3.5" />
+              </button>
+              <button
+                onClick={printExceptions}
+                disabled={logLoading}
+                title="Print / save full-run exceptions as PDF"
+                aria-label="Print full-run exception report"
+                className="w-7 h-7 rounded-lg border border-line flex items-center justify-center text-ink-faint hover:text-ink hover:bg-slate-100 transition-colors disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
+              >
+                <Printer className="w-3.5 h-3.5" />
+              </button>
+              <StatusBadge label={`${exceptionTotal} in window`} tone={exceptionTotal > 0 ? "red" : "green"} />
+            </div>
           </div>
           <div className="space-y-1.5">
             {exceptionRows.map((g) => {
@@ -473,6 +585,75 @@ export default function ReportsView() {
           tone="green"
         />
       </div>
+
+      {/* Print-only sheet — hidden on screen; the @media print rules in
+          index.css hide the app and show only this. */}
+      {printRows && (
+        <div className="print-sheet">
+          <div className="text-[10px] font-mono uppercase tracking-[0.2em] text-neutral-500">
+            HarborFlow · Exceptions Report
+          </div>
+          <h1 className="mt-1 text-xl font-bold">What went wrong — entire run</h1>
+          <div className="mt-1 text-[11px] font-mono text-neutral-600">
+            {activeSpec?.name ?? "Live scenario"} · engine {engineVersion || "—"} · sim duration{" "}
+            {formatSimClock(simTime)} · generated {generatedAt}
+          </div>
+
+          <table className="mt-5 w-full border-collapse text-[11px]">
+            <thead>
+              <tr>
+                {["Type", "Count", "First seen", "Last seen", "AGVs affected"].map((h) => (
+                  <th key={h} className="border border-neutral-300 bg-neutral-100 px-2 py-1 text-left">{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {printSummary.length === 0 && (
+                <tr>
+                  <td className="border border-neutral-300 px-2 py-1" colSpan={5}>
+                    No exceptions were recorded during this run.
+                  </td>
+                </tr>
+              )}
+              {printSummary.map((g) => (
+                <tr key={g.label}>
+                  <td className="border border-neutral-300 px-2 py-1">{g.label}</td>
+                  <td className="border border-neutral-300 px-2 py-1 tabular-nums">{g.count}</td>
+                  <td className="border border-neutral-300 px-2 py-1 whitespace-nowrap">{formatUtc(g.first.timestamp)}</td>
+                  <td className="border border-neutral-300 px-2 py-1 whitespace-nowrap">{formatUtc(g.last.timestamp)}</td>
+                  <td className="border border-neutral-300 px-2 py-1">{g.agvs.join(", ") || "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+
+          <div className="mt-6 text-[10px] font-mono uppercase tracking-[0.14em] text-neutral-500">
+            Chronological log ({printChrono.length} events)
+          </div>
+          <table className="mt-1 w-full border-collapse text-[10px]">
+            <thead>
+              <tr>
+                {["#", "Sim time", "UTC", "Severity", "Type", "AGV", "Message"].map((h) => (
+                  <th key={h} className="border border-neutral-300 bg-neutral-100 px-1.5 py-1 text-left">{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {printChrono.map((ev, i) => (
+                <tr key={ev.id} className="align-top">
+                  <td className="border border-neutral-300 px-1.5 py-1 tabular-nums">{i + 1}</td>
+                  <td className="border border-neutral-300 px-1.5 py-1 tabular-nums whitespace-nowrap">{formatSimClock(ev.timestamp)}</td>
+                  <td className="border border-neutral-300 px-1.5 py-1 whitespace-nowrap">{formatUtc(ev.timestamp)}</td>
+                  <td className="border border-neutral-300 px-1.5 py-1 capitalize">{ev.severity}</td>
+                  <td className="border border-neutral-300 px-1.5 py-1">{ev.type}</td>
+                  <td className="border border-neutral-300 px-1.5 py-1">{ev.agv_id || "—"}</td>
+                  <td className="border border-neutral-300 px-1.5 py-1">{ev.message}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 }

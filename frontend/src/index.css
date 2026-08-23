@@ -276,3 +276,26 @@ body {
     animation: none;
   }
 }
+
+/* Print report — on screen the sheet is hidden; when printing, everything
+   else is masked and only the sheet renders. */
+.print-sheet {
+  display: none;
+}
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  .print-sheet {
+    display: block;
+    position: absolute;
+    inset: 0;
+    background: #fff;
+    color: #111;
+    padding: 28px;
+  }
+  .print-sheet,
+  .print-sheet * {
+    visibility: visible;
+  }
+}

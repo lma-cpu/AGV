@@ -90,6 +90,10 @@ class Simulation:
         self.task_mgr = TaskManager(clock=self._clock)
         self.anomaly_detector = AnomalyDetector(clock=self._clock)
         self.event_log: list[dict] = []
+        # Exceptions (severity != info) are rare — keep a much longer, dedicated
+        # log so full-run post-mortems aren't bounded by the chatty 500-event
+        # ring buffer.
+        self.exception_log: list[dict] = []
 
         self.assignment_policy = cfg.assignment_policy
         self.task_mode = cfg.task_mode
@@ -177,6 +181,10 @@ class Simulation:
         self.event_log.append(ev)
         if len(self.event_log) > 500:
             self.event_log.pop(0)
+        if severity != "info":
+            self.exception_log.append(ev)
+            if len(self.exception_log) > 2000:
+                self.exception_log.pop(0)
         return ev
 
     # ------------------------------------------------------------------

@@ -290,7 +290,12 @@ def replan_agv(agv_id: str, body: dict | None = None):
 
 
 @app.get("/api/events")
-def get_events(limit: int = 50):
+def get_events(limit: int = 50, kind: str = ""):
+    # kind=exceptions serves the dedicated long exception log (severity != info)
+    # so full-run reports survive the 500-event info ring buffer.
+    if kind == "exceptions":
+        limit = max(0, min(limit, 2000))
+        return {"events": simulation.exception_log[-limit:] if limit else []}
     limit = max(0, min(limit, 500))
     return {"events": simulation.event_log[-limit:] if limit else []}
 
