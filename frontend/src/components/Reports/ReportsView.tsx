@@ -58,6 +58,9 @@ interface OpsPrintSheet {
   engineVersion: string;
   simDuration: number;
   generatedAt: string;
+  /** "full log" or a fallback label — printed so the sheet never overstates
+   *  its coverage. */
+  exceptionSource: string;
 }
 
 const REPORTS: { key: ReportKey; label: string; desc: string; icon: typeof BatteryCharging; file: string }[] = [  {
@@ -233,14 +236,23 @@ export default function ReportsView() {
   const [logLoading, setLogLoading] = useState(false);
   const [printSheet, setPrintSheet] = useState<OpsPrintSheet | null>(null);
 
-  const loadFullExceptions = async (): Promise<LogEvent[] | null> => {
+  /**
+   * Preferred source is the backend's dedicated full-run exception log. If
+   * it's unreachable we degrade to the live client buffer instead of failing
+   * the whole report — printing must always work, and the sheet labels which
+   * source it used.
+   */
+  const loadExceptionsForReport = async (): Promise<{ rows: LogEvent[]; source: string }> => {
     setLogLoading(true);
     try {
       const data = await apiReq<{ events: LogEvent[] }>("/api/events?kind=exceptions&limit=2000");
-      return data.events ?? [];
+      return { rows: data.events ?? [], source: "full log" };
     } catch {
-      pushToast("Could not load the full exception log — is the backend running?", "error");
-      return null;
+      pushToast("Backend unreachable — using the recent event buffer for exceptions.", "info");
+      return {
+        rows: events.filter((e) => e.severity !== "info"),
+        source: "recent buffer (backend unreachable)",
+      };
     } finally {
       setLogLoading(false);
     }
@@ -267,14 +279,13 @@ export default function ReportsView() {
   };
 
   const exportExceptionsCsv = async () => {
-    const rows = await loadFullExceptions();
-    if (!rows) return;
+    const { rows, source } = await loadExceptionsForReport();
     const stamp = nowISO();
     setGeneratedAt(stamp);
     const lines = [
       "Exceptions Report",
       `Generated,${stamp}`,
-      "Window,entire run (simulation)",
+      `Exception scope,${source} (simulation)`,
       `Scenario,${activeSpec?.name ?? "Live"}`,
       `Sim duration,${formatSimClock(simTime)}`,
       "",
@@ -294,12 +305,13 @@ export default function ReportsView() {
 
   useEffect(() => {
     if (!printSheet) return;
-    // Let the print sheet commit before opening the dialog.
-    const raf = requestAnimationFrame(() => window.print());
+    // Give the browser a beat to commit the sheet's styles before the dialog
+    // opens — a single rAF raced the first paint in some engines.
+    const timer = setTimeout(() => window.print(), 60);
     const after = () => setPrintSheet(null);
     window.addEventListener("afterprint", after);
     return () => {
-      cancelAnimationFrame(raf);
+      clearTimeout(timer);
       window.removeEventListener("afterprint", after);
     };
   }, [printSheet]);
@@ -307,13 +319,13 @@ export default function ReportsView() {
   // Snapshot is captured at click time — the app keeps ticking behind the
   // print dialog, and the sheet must not drift while the user configures it.
   const openPrintSheet = async (mode: OpsPrintMode) => {
-    const exceptions = await loadFullExceptions();
-    if (!exceptions) return;
+    const { rows, source } = await loadExceptionsForReport();
     const stamp = nowISO();
     setGeneratedAt(stamp);
     setPrintSheet({
       mode,
-      exceptions,
+      exceptions: rows,
+      exceptionSource: source,
       battery: batteryReport,
       tasks: taskReport,
       scenarioName: activeSpec?.name ?? "Live scenario",
@@ -717,6 +729,11 @@ export default function ReportsView() {
 
           {/* ---- Exceptions ---- */}
           <div className="mt-6 text-[10px] font-mono uppercase tracking-[0.14em] text-neutral-500">Exceptions</div>
+          {printSheet.exceptionSource !== "full log" && (
+            <div className="mt-0.5 text-[10px] italic text-neutral-500">
+              Note: exception source is the {printSheet.exceptionSource} — coverage may be partial.
+            </div>
+          )}
           <table className="mt-1 w-full border-collapse text-[11px]">
             <thead>
               <tr>
