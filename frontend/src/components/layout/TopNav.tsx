@@ -269,7 +269,7 @@ export default function TopNav() {
             <Boxes size={18} />
           </span>
           <span className="hidden md:block text-left">
-            <span className="block text-[13px] font-bold tracking-tight text-ink leading-none">AGV Fleet AI</span>
+            <span className="block text-[13px] font-bold tracking-tight text-ink leading-none">HarborFlow</span>
             <span className="block text-[9px] font-mono uppercase tracking-[0.16em] text-ink-faint mt-0.5">Yard OS</span>
           </span>
         </button>
