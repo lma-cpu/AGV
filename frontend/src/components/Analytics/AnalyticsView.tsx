@@ -55,20 +55,20 @@ export default function AnalyticsView() {
     return counts;
   }, [fleet]);
 
-  // Real work curve — completions per 7.5-min bucket over the last sim-hour.
-  // The old chart plotted raw event frequency (incl. info chatter), which is
-  // activity, not throughput. Chronological left→right, sim-clock based.
+  // Real work curve — completions across the ENTIRE simulation, bucketed to
+  // a "nice" step (5m/15m/1h…) so the axis stays readable at any duration.
+  // Chronological left→right, sim-clock based.
   const throughput = useMemo(() => {
-    const now = simTime;
-    const steps = [0, 0, 0, 0, 0, 0, 0, 0];
+    const NICE_STEPS = [60, 120, 300, 600, 900, 1800, 3600, 7200];
+    const step = NICE_STEPS.find((s) => simTime / s <= 12) ?? NICE_STEPS[NICE_STEPS.length - 1];
+    const n = Math.max(1, Math.ceil(simTime / step));
+    const values = new Array<number>(n).fill(0);
     for (const t of tasks.completed) {
       const ts = t.completed_at || 0;
-      if (!ts) continue;
-      const age = now - ts;
-      if (age < 0 || age > 3600) continue;
-      steps[7 - Math.min(7, Math.floor(age / 450))] += 1;
+      if (!ts || ts > simTime) continue;
+      values[Math.min(n - 1, Math.floor(ts / (simTime / n)))] += 1;
     }
-    return steps;
+    return { values, span: n * step };
   }, [tasks, simTime]);
 
   const taskHealth = useMemo(() => {
@@ -84,7 +84,7 @@ export default function AnalyticsView() {
         right={
           <div className="flex items-center gap-2">
             <StatusBadge label={`${agvCount} AGVs · ${craneCount} cranes`} tone="blue" />
-            <StatusBadge label="live · last 1h" tone="neutral" />
+            <StatusBadge label="live · full run" tone="neutral" />
           </div>
         }
       />
@@ -189,15 +189,17 @@ export default function AnalyticsView() {
           <div className="flex items-center justify-between">
             <div>
               <CardLabel>Throughput</CardLabel>
-              <CardTitle className="mt-1">Task completions / hour</CardTitle>
+              <CardTitle className="mt-1">Task completions · full run</CardTitle>
             </div>
             <BarChart3 className="w-4 h-4 text-ink-faint" />
           </div>
           <div className="mt-3">
-            <AreaChart data={throughput} height={110} />
+            <AreaChart data={throughput.values} height={110} />
           </div>
           <div className="mt-2 flex justify-between text-[9px] font-mono text-ink-faint">
-            <span>60m ago</span><span>30m</span><span>now</span>
+            <span>start</span>
+            <span>{fmtAxis(throughput.span / 2)}</span>
+            <span>now</span>
           </div>
         </Card>
 
@@ -237,8 +239,17 @@ export default function AnalyticsView() {
   );
 }
 
-/* Layout-mirroring placeholder for the pre-first-push state. */
-function SectionSkeleton() {
+function fmtAxis(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds));
+  if (s >= 3600) {
+    const h = Math.floor(s / 3600);
+    const m = Math.round((s % 3600) / 60);
+    return m ? `${h}h${m}` : `${h}h`;
+  }
+  return `${Math.max(1, Math.round(s / 60))}m`;
+}
+
+/* Layout-mirroring placeholder for the pre-first-push state. */function SectionSkeleton() {
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
