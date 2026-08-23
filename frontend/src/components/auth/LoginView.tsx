@@ -146,7 +146,7 @@ export default function LoginView() {
                   initial="hidden"
                   animate="show"
                   variants={container}
-                  className="relative overflow-hidden rounded-2xl border border-line bg-white p-6 shadow-[0_8px_24px_-12px_rgba(2,6,23,0.18)] dark:border-white/10 dark:bg-[#131a34] dark:shadow-[0_8px_24px_-12px_rgba(0,0,0,0.6)]"
+                  className="relative overflow-hidden rounded-2xl border border-line bg-white p-6 shadow-[0_8px_24px_-12px_rgba(2,6,23,0.18)] dark:border-white/10 dark:bg-[var(--color-card)] dark:shadow-[0_8px_24px_-12px_rgba(0,0,0,0.6)]"
                 >
                 {/* Close */}
                 <button
@@ -274,7 +274,7 @@ export default function LoginView() {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.2 }}
-            className="absolute inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-canvas/95 dark:bg-[#0b1024]/95"
+            className="absolute inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-canvas/95 dark:bg-[var(--color-canvas)]/95"
           >
             <span className="h-6 w-6 rounded-full border-2 border-line border-t-accent animate-spin" />
             <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-ink-faint">

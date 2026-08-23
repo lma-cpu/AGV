@@ -3,22 +3,23 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "SF Pro Display", sans-serif;
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
 
-  --color-canvas: #eef4fb;
-  --color-ink: #0f172a;
-  --color-ink-soft: #5b6b81;
-  /* #94a3b8 failed WCAG AA on the pale canvas (~2.9:1); slate-500 keeps the
-     "faint" hierarchy while reaching ~4.7:1. */
-  --color-ink-faint: #64748b;
-  --color-line: #e6edf7;
+  /* "Deep Harbor" — teal-tinted surfaces, single mint-signal accent.
+     Semantic state stays amber/emerald/rose; accent means
+     selection/action and nothing else (ops-console doctrine). */
+  --color-canvas: #f2f6f4;
+  --color-ink: #12211d;
+  --color-ink-soft: #48584f;
+  --color-ink-faint: #66756c;
+  --color-line: #dfe7e3;
 
-  --color-accent: #6d6ee8;
-  --color-accent-strong: #4e50c4;
-  --color-accent-soft: #eef0fc;
+  --color-accent: #0a8f66;
+  --color-accent-strong: #056a4b;
+  --color-accent-soft: #dff1e9;
 
-  --color-navy: #0f2744;
+  --color-navy: #10322a;
 }
 
 /* 2D PortMap palette */
@@ -57,19 +58,19 @@
 /* Dark "control room" theme                                           */
 /* ------------------------------------------------------------------ */
 .dark {
-  --color-canvas: #0b1024;
-  --color-ink: #e6edf7;
-  --color-ink-soft: #a6b3c7;
-  --color-ink-faint: #8593aa;
-  --color-line: #1b2a3e;
+  --color-canvas: #0d1413;
+  --color-ink: #dde8e4;
+  --color-ink-soft: #97aaa3;
+  --color-ink-faint: #6b7c75;
+  --color-line: #1f2b28;
 
-  --color-accent: #6f70e0;
-  --color-accent-strong: #b3b2ff;
-  --color-accent-soft: #211c47;
+  --color-accent: #2fbf8f;
+  --color-accent-strong: #6fe0bd;
+  --color-accent-soft: #10312a;
 
-  --color-navy: #2a2e66;
+  --color-navy: #12352c;
 
-  --color-card: #131a34;
+  --color-card: #121a18;
 
   /* Remap hardcoded light utilities to dark surfaces */
   --color-slate-50: #151f2f;
@@ -180,7 +181,7 @@ body {
 }
 
 .dark .chip {
-  background: #131a34;
+  background: var(--color-card);
 }
 
 /* Translucent white surfaces (nav bar, HUD, map overlays) */
@@ -190,7 +191,7 @@ body {
 .dark .bg-white\/80 { background-color: rgb(19 26 52 / 0.8); }
 .dark .bg-white\/75 { background-color: rgb(19 26 52 / 0.75); }
 .dark .bg-white\/70 { background-color: rgb(19 26 52 / 0.7); }
-.dark .bg-white { background-color: #131a34; }
+.dark .bg-white { background-color: var(--color-card); }
 .dark .border-white\/70 { border-color: rgb(255 255 255 / 0.12); }
 
 /* Hide scrollbars for horizontal nav */

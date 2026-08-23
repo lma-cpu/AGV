@@ -190,7 +190,7 @@ export function Stat({
   return (
     <div
       title={label}
-      className="rounded-xl border border-line bg-white shadow-[0_1px_2px_rgb(15_23_42/0.04)] px-3.5 py-3 dark:bg-[#131a34]"
+      className="rounded-xl border border-line bg-white shadow-[0_1px_2px_rgb(15_23_42/0.04)] px-3.5 py-3 dark:bg-[var(--color-card)]"
     >
       <div className="flex items-center gap-2.5">
         {icon && (

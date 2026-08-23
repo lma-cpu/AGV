@@ -639,16 +639,16 @@ export default function ReportsView() {
           index.css hide the app and show only this. */}
       {printSheet && (
         <div className="print-sheet">
-          <header className="flex items-end justify-between border-b-[3px] border-[#0f2744] pb-3">
+          <header className="flex items-end justify-between border-b-[3px] border-[var(--color-navy)] pb-3">
             <div>
               <div className="text-[10px] font-mono uppercase tracking-[0.2em] text-[#4e50c4]">
                 HarborFlow · {printSheet.mode === "full" ? "Full Operations Report" : "Exceptions Report"}
               </div>
-              <h1 className="mt-1 text-xl font-bold text-[#0f2744]">
+              <h1 className="mt-1 text-xl font-bold text-[var(--color-ink)]">
                 {printSheet.mode === "full" ? "Operations post-run report" : "What went wrong — entire run"}
               </h1>
             </div>
-            <span className="w-8 h-8 rounded-lg bg-[#0f2744] text-white flex items-center justify-center font-bold text-sm">
+            <span className="w-8 h-8 rounded-lg bg-[var(--color-navy)] text-white flex items-center justify-center font-bold text-sm">
               HF
             </span>
           </header>
@@ -667,7 +667,7 @@ export default function ReportsView() {
                 <thead>
                   <tr>
                     {["Fleet size", "Avg battery", "Charging / routing", `Low (≤${Math.round(lowThreshold)}%)`, "Stations busy"].map((h) => (
-                      <th key={h} className="border border-neutral-300 bg-[#eef0fc] text-[#0f2744] px-2 py-1 text-left">{h}</th>
+                      <th key={h} className="border border-neutral-300 bg-[var(--color-accent-soft)] text-[var(--color-ink)] px-2 py-1 text-left">{h}</th>
                     ))}
                   </tr>
                 </thead>
@@ -688,7 +688,7 @@ export default function ReportsView() {
                 <thead>
                   <tr>
                     {["AGV", "Battery %", "Status", "Charging state", "Destination"].map((h) => (
-                      <th key={h} className="border border-neutral-300 bg-[#eef0fc] text-[#0f2744] px-1.5 py-1 text-left">{h}</th>
+                      <th key={h} className="border border-neutral-300 bg-[var(--color-accent-soft)] text-[var(--color-ink)] px-1.5 py-1 text-left">{h}</th>
                     ))}
                   </tr>
                 </thead>
@@ -713,7 +713,7 @@ export default function ReportsView() {
                 <thead>
                   <tr>
                     {["Total", "Pending", "Active", "Completed", "Completion progress", "Avg duration", "p95 latency", "Throughput", "Cost / move"].map((h) => (
-                      <th key={h} className="border border-neutral-300 bg-[#eef0fc] text-[#0f2744] px-2 py-1 text-left">{h}</th>
+                      <th key={h} className="border border-neutral-300 bg-[var(--color-accent-soft)] text-[var(--color-ink)] px-2 py-1 text-left">{h}</th>
                     ))}
                   </tr>
                 </thead>
@@ -745,7 +745,7 @@ export default function ReportsView() {
             <thead>
               <tr>
                 {["Type", "Count", "First seen", "Last seen", "AGVs affected"].map((h) => (
-                  <th key={h} className="border border-neutral-300 bg-[#eef0fc] text-[#0f2744] px-2 py-1 text-left">{h}</th>
+                  <th key={h} className="border border-neutral-300 bg-[var(--color-accent-soft)] text-[var(--color-ink)] px-2 py-1 text-left">{h}</th>
                 ))}
               </tr>
             </thead>
@@ -776,7 +776,7 @@ export default function ReportsView() {
             <thead>
               <tr>
                 {["#", "Sim time", "UTC", "Severity", "Type", "AGV", "Message"].map((h) => (
-                  <th key={h} className="border border-neutral-300 bg-[#eef0fc] text-[#0f2744] px-1.5 py-1 text-left">{h}</th>
+                  <th key={h} className="border border-neutral-300 bg-[var(--color-accent-soft)] text-[var(--color-ink)] px-1.5 py-1 text-left">{h}</th>
                 ))}
               </tr>
             </thead>

@@ -262,7 +262,7 @@ export default function DashboardView() {
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: -12, scale: 0.98 }}
                 transition={{ duration: 0.25 }}
-                className="flex items-center gap-0.5 px-1.5 py-1 sm:px-2 rounded-xl border border-line bg-white dark:bg-[#131a34]"
+                className="flex items-center gap-0.5 px-1.5 py-1 sm:px-2 rounded-xl border border-line bg-white dark:bg-[var(--color-card)]"
               >
                 <KpiStat
                   label="Active"
@@ -305,7 +305,7 @@ export default function DashboardView() {
                 onClick={() => setKpiCollapsed(false)}
                 title="Show KPI bar"
                 aria-label="Show KPI bar"
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border border-line bg-white dark:bg-[#131a34] text-[10px] font-mono text-ink-soft hover:text-ink transition-colors"
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border border-line bg-white dark:bg-[var(--color-card)] text-[10px] font-mono text-ink-soft hover:text-ink transition-colors"
               >
                 <ChevronDown className="w-3.5 h-3.5 rotate-180" /> KPI
               </motion.button>

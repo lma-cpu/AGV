@@ -182,7 +182,7 @@ export default function AIChat() {
           exit={{ opacity: 0, y: 14, scale: 0.97 }}
           transition={{ duration: 0.18, ease: "easeOut" }}
           style={pos ? { left: pos.x, top: pos.y } : undefined}
-          className={`fixed z-50 flex flex-col bg-white dark:bg-[#131a34] border border-line rounded-2xl shadow-xl ${
+          className={`fixed z-50 flex flex-col bg-white dark:bg-[var(--color-card)] border border-line rounded-2xl shadow-xl ${
             pos
               ? "w-[min(380px,calc(100vw-2rem))] h-[420px]"
               : "inset-x-3 bottom-3 h-[min(72vh,560px)] sm:inset-x-auto sm:bottom-auto sm:top-[84px] sm:right-4 sm:h-[420px] sm:w-[380px]"
@@ -190,7 +190,7 @@ export default function AIChat() {
         >
           {/* Arrow notch (desktop, pre-drag) */}
           {!pos && (
-            <span className="hidden sm:block absolute -top-[7px] right-[30px] w-3 h-3 rotate-45 bg-white dark:bg-[#131a34] border-t border-l border-line rounded-tl" />
+            <span className="hidden sm:block absolute -top-[7px] right-[30px] w-3 h-3 rotate-45 bg-white dark:bg-[var(--color-card)] border-t border-l border-line rounded-tl" />
           )}
 
           {/* Header */}
