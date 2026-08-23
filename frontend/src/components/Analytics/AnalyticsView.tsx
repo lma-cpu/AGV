@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { Activity, BarChart3, Boxes, Clock, Network, Receipt, Truck, Zap } from "lucide-react";
+import { Activity, BarChart3, Boxes, Clock, Receipt, Truck, Zap } from "lucide-react";
 import { useStore } from "../../stores/useStore";
 import { Card, CardLabel, CardTitle, PageHeader, StatusBadge, ProgressBar, Stat, Skeleton, MiniStat } from "../ui/ui";
 import { Donut, AreaChart, Bars } from "../dashboard/charts";
@@ -7,7 +7,7 @@ import { isChargingOrRouting } from "../../helpers/battery";
 import { activeCount, agvsOnly, cranesOnly } from "../../helpers/fleet";
 
 export default function AnalyticsView() {
-  const { fleet, graph, tasks, events, simTime, kpis } = useStore();
+  const { fleet, graph, tasks, simTime, kpis } = useStore();
   // Same pre-first-push gate as the Dashboard — Analytics otherwise renders
   // a screen of zeros that snaps to values when the WS lands.
   const ready = fleet.length > 0 && graph.nodes.length > 0;
@@ -46,14 +46,6 @@ export default function AnalyticsView() {
   // denominators were invented constants unrelated to network size.
   const laneMax = Math.max(laneLoad.main, laneLoad.secondary, laneLoad.quay, 1);
 
-  const zoneLoad = useMemo(() => {
-    const zones = new Map<string, number>();
-    for (const n of graph.nodes) {
-      zones.set(n.zone, (zones.get(n.zone) || 0) + 1);
-    }
-    return zones;
-  }, [graph]);
-
   const batterySeries = useMemo(() => {
     const counts = [0, 0, 0, 0, 0];
     for (const a of agvsOnly(fleet)) {
@@ -63,30 +55,27 @@ export default function AnalyticsView() {
     return counts;
   }, [fleet]);
 
+  // Real work curve — completions per 7.5-min bucket over the last sim-hour.
+  // The old chart plotted raw event frequency (incl. info chatter), which is
+  // activity, not throughput. Chronological left→right, sim-clock based.
   const throughput = useMemo(() => {
-    // Event timestamps are simulation seconds — compare against the sim clock.
-    // (Wall-clock Date.now() breaks after a scenario reconfigure resets t=0.)
-    const now = simTime > 0 ? simTime : events.length ? events[events.length - 1].timestamp : 0;
-    const lastHour = events.filter((e) => now - e.timestamp < 3600);
+    const now = simTime;
     const steps = [0, 0, 0, 0, 0, 0, 0, 0];
-    for (const e of lastHour) {
-      const i = Math.min(7, Math.floor((now - e.timestamp) / 450));
-      steps[i] += 1;
+    for (const t of tasks.completed) {
+      const ts = t.completed_at || 0;
+      if (!ts) continue;
+      const age = now - ts;
+      if (age < 0 || age > 3600) continue;
+      steps[7 - Math.min(7, Math.floor(age / 450))] += 1;
     }
     return steps;
-  }, [events, simTime]);
+  }, [tasks, simTime]);
 
   const taskHealth = useMemo(() => {
     const total = tasks.completed.length + tasks.active.length + tasks.pending.length;
     if (!total) return 0;
     return Math.round((tasks.completed.length / total) * 100);
   }, [tasks]);
-
-  const chargingStations = graph.nodes.filter((n) => n.type === "charging").length;
-  const quayCranes = graph.nodes.filter((n) => n.type === "crane").length;
-  const capacity = graph.nodes.length
-    ? Math.min(100, Math.round(((agvCount + tasks.pending.length + tasks.active.length) / Math.max(graph.nodes.length, 1)) * 100))
-    : 0;
 
   return (
     <div className="w-[min(1240px,100%-2rem)] mx-auto pb-8">
@@ -174,26 +163,33 @@ export default function AnalyticsView() {
           </div>
         </Card>
 
-        <Card className="xl:col-span-3 col-span-2">
-          <CardLabel>Zones</CardLabel>
-          <CardTitle className="mt-1">{graph.nodes.length} nodes</CardTitle>
-          {/* The old "% facility" gauge measured nothing actionable — the
-              per-zone composition itself is the useful view. */}
-          <div className="mt-4 space-y-1.5 max-h-44 overflow-y-auto soft-scroll pr-1">
-            {[...zoneLoad.entries()].sort((a, b) => b[1] - a[1]).map(([z, n]) => (
-              <div key={z} className="flex items-center gap-2 rounded-lg border border-line/60 bg-slate-500/10 px-2 py-1">
-                <span className="capitalize flex-1 truncate text-[10px] font-mono text-ink-soft">{z.replace("_", " ")}</span>
-                <span className="font-mono text-[11px] font-bold text-ink tabular-nums">{n}</span>
-              </div>
-            ))}
+        {/* Operating economics — moved here from Reports: cost data belongs
+            beside utilization, not next to CSV downloads. */}
+        <Card className="xl:col-span-3 col-span-2" hover={false}>
+          <div className="flex items-center gap-2 mb-4">
+            <span className="flex w-8 h-8 items-center justify-center rounded-lg bg-accent-soft text-accent-strong">
+              <Receipt className="w-4 h-4" />
+            </span>
+            <div>
+              <CardLabel>Economics</CardLabel>
+              <CardTitle className="mt-0.5">Cost & Energy</CardTitle>
+            </div>
           </div>
+          <div className="space-y-2">
+            <MiniStat label="Fleet cost" value={kpis ? `$${kpis.fleet_cost.toFixed(2)}` : "—"} />
+            <MiniStat label="Energy cost" value={kpis ? `$${kpis.energy_cost.toFixed(2)}` : "—"} />
+            <MiniStat label="Cost / move" value={kpis ? `$${kpis.cost_per_move.toFixed(3)}` : "—"} />
+          </div>
+          <p className="mt-2.5 text-[10px] font-mono text-ink-faint leading-relaxed">
+            Cumulative since scenario start · rates configurable in Simulation.
+          </p>
         </Card>
 
         <Card className="xl:col-span-6 col-span-2">
           <div className="flex items-center justify-between">
             <div>
               <CardLabel>Throughput</CardLabel>
-              <CardTitle className="mt-1">Events / hour</CardTitle>
+              <CardTitle className="mt-1">Task completions / hour</CardTitle>
             </div>
             <BarChart3 className="w-4 h-4 text-ink-faint" />
           </div>
@@ -232,56 +228,6 @@ export default function AnalyticsView() {
             </div>
           </div>
         </Card>
-
-        {/* Yard Configuration */}
-        <Card className="xl:col-span-6 col-span-2">
-          <div className="flex items-center justify-between">
-            <div>
-              <CardLabel>Yard</CardLabel>
-              <CardTitle className="mt-1">Yard Configuration</CardTitle>
-            </div>
-            <Network className="w-4 h-4 text-ink-faint" />
-          </div>
-          <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="space-y-3">
-              <StatRow label="Nodes" value={graph.nodes.length} pct={100} />
-              <StatRow label="Corridors" value={graph.edges.length} pct={(graph.edges.length / 50) * 100} />
-            </div>
-            <div className="space-y-3">
-              <StatRow label="Charging Stations" value={chargingStations} pct={100} />
-              <StatRow label="Quay Cranes" value={quayCranes} pct={100} />
-            </div>
-          </div>
-          <div className="mt-3 rounded-2xl bg-navy text-white px-4 py-3 flex items-center justify-between">
-            <div>
-              <div className="text-[9px] font-mono uppercase tracking-wide text-white/60">Current load</div>
-              <div className="text-xl font-bold mt-0.5 tabular-nums">{capacity}%</div>
-            </div>
-            <Boxes className="w-6 h-6 text-white/50" />
-          </div>
-        </Card>
-
-        {/* Operating economics — moved here from Reports: cost data belongs
-            beside utilization, not next to CSV downloads. */}
-        <Card className="xl:col-span-6 col-span-2" hover={false}>
-          <div className="flex items-center gap-2 mb-4">
-            <span className="flex w-8 h-8 items-center justify-center rounded-lg bg-accent-soft text-accent-strong">
-              <Receipt className="w-4 h-4" />
-            </span>
-            <div>
-              <CardLabel>Economics</CardLabel>
-              <CardTitle className="mt-0.5">Cost & Energy</CardTitle>
-            </div>
-          </div>
-          <div className="grid grid-cols-3 gap-2">
-            <MiniStat label="Fleet cost" value={kpis ? `$${kpis.fleet_cost.toFixed(2)}` : "—"} />
-            <MiniStat label="Energy cost" value={kpis ? `$${kpis.energy_cost.toFixed(2)}` : "—"} />
-            <MiniStat label="Cost / move" value={kpis ? `$${kpis.cost_per_move.toFixed(3)}` : "—"} />
-          </div>
-          <p className="mt-2.5 text-[10px] font-mono text-ink-faint">
-            Cumulative since scenario start · rates configurable in Simulation → Costs.
-          </p>
-        </Card>
       </div>
       </>
       ) : (
@@ -307,18 +253,6 @@ function SectionSkeleton() {
         <Skeleton className="col-span-2 xl:col-span-6 h-56" />
         <Skeleton className="col-span-2 xl:col-span-6 h-56" />
       </div>
-    </div>
-  );
-}
-
-function StatRow({ label, value, pct }: { label: string; value: number; pct: number }) {
-  return (
-    <div>
-      <div className="flex items-center justify-between text-[10px] font-mono">
-        <span className="text-ink-soft">{label}</span>
-        <span className="text-ink font-semibold">{value}</span>
-      </div>
-      <ProgressBar value={Math.min(pct, 100)} className="mt-1" barClassName="bg-accent" />
     </div>
   );
 }
