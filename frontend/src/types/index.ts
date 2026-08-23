@@ -24,7 +24,6 @@ export interface AGV {
   x: number;
   y: number;
   battery: number;
-  battery_level: number;
   speed: number;
   status: "idle" | "en_route" | "charging" | "disabled" | "maintenance";
   is_crane: boolean;
@@ -149,6 +148,7 @@ export interface SimState {
   sim_time: number;
   spec: ScenarioSpec | null;
   speed: number;
+  engine_version?: string;
 }
 
 /* ------------------------------------------------------------------ */

@@ -34,13 +34,6 @@ export function craneColor(): string {
   return "#a78bfa";
 }
 
-export function congestionColor(c: number): string {
-  if (c === 0) return "var(--map-congestion-0)";
-  if (c === 1) return "#f59e0b";
-  if (c === 2) return "#ea580c";
-  return "#dc2626";
-}
-
 /* Map graph coords (x → X, y → Z) so the scene matches the 2D layout */
 export function toWorld(x: number, y: number, height = 0): { x: number; y: number; z: number } {
   return { x, y: height, z: y };

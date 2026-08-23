@@ -830,6 +830,7 @@ export class YardScene {
   private taskMarkers: THREE.Group | null = null;
   private taskMarkerMats: THREE.MeshStandardMaterial[] = [];
   private taskMarkerGlobes: THREE.Mesh[] = [];
+  private taskMarkerKey = "";
 
   /* Post-processing (selective bloom). */
   private composer: EffectComposer | null = null;
@@ -971,7 +972,6 @@ export class YardScene {
     this.buildScanSweep();
     this.buildTechGrid();
     this.buildSmoke();
-    this.buildStars();
     this.buildStars();
     this.buildPostProcessing();
     this.setTheme(true);
@@ -1302,12 +1302,19 @@ export class YardScene {
     this.controls.enabled = false;
   }
 
-  /** Toggle the guided facility tour. Returns the new state. */
-  toggleTour(): boolean {
+  /** Stop the guided tour if it is running. */
+  stopTour(): void {
     if (this.tourActive) {
       this.tourActive = false;
       this.tourAnim = null;
       this.controls.enabled = true;
+    }
+  }
+
+  /** Toggle the guided facility tour. Returns the new state. */
+  toggleTour(): boolean {
+    if (this.tourActive) {
+      this.stopTour();
       return false;
     }
     this.resetAnim = null;
@@ -2922,6 +2929,28 @@ export class YardScene {
     this.scene.remove(node.group);
     this.agvBodyMeshes = this.agvBodyMeshes.filter((m) => m.userData.agvId !== id);
     this.fadeLabels = this.fadeLabels.filter((l) => l !== node.label);
+
+    // Dispose every per-AGV material (body, cab, lights, ring, load, label
+    // sprite) and un-register the glow ones. Geometries are shared module
+    // assets and stay put; the label's canvas texture is per-label and is
+    // disposed with its material. The shared container atlas must survive a
+    // load material's disposal.
+    node.group.traverse((obj) => {
+      const owner = obj as THREE.Mesh;
+      const mat = owner.material as THREE.Material | THREE.Material[] | undefined;
+      if (!mat) return;
+      const list = Array.isArray(mat) ? mat : [mat];
+      for (const m of list) {
+        if (!m) continue;
+        this.glowMats.delete(m as THREE.MeshStandardMaterial);
+        if ((m as THREE.MeshStandardMaterial).map === containerTexture) {
+          m.dispose();
+        } else {
+          disposeMaterial(m);
+        }
+      }
+    });
+
     this.wasMoving.delete(id);
     if (this.hoveredId === id) this.setHover(null);
     if (node.bead) {
@@ -3838,22 +3867,29 @@ export class YardScene {
 
   /** Draw green/red markers at the selected AGV's task pickup and dropoff nodes. */
   private refreshTaskMarkers(): void {
+    // Rebuild only when the (selected AGV, task) pair actually changes — this
+    // used to tear down and recreate geometry/materials at up to 10 Hz while
+    // an AGV was selected.
+    const sel = this.selectedId ? this.agvs.get(this.selectedId) : undefined;
+    const task = sel?.currentTaskId ? this.tasksById.get(sel.currentTaskId) : undefined;
+    const key = sel && task ? `${this.selectedId}:${sel.currentTaskId}` : "";
+    if (key && key === this.taskMarkerKey && this.taskMarkers) return;
+
+    this.taskMarkerKey = key;
     if (this.taskMarkers) {
       this.scene.remove(this.taskMarkers);
       for (const m of this.taskMarkerMats) this.glowMats.delete(m);
+      // Materials are per-marker; geometries are shared module assets (and
+      // sprites share a global geometry), so only materials are disposed.
       this.taskMarkers.traverse((o) => {
         const mesh = o as THREE.Mesh;
-        if (mesh.geometry) mesh.geometry.dispose();
         if (mesh.material) disposeMaterial(mesh.material as THREE.Material | THREE.Material[]);
       });
       this.taskMarkers = null;
       this.taskMarkerMats = [];
       this.taskMarkerGlobes = [];
     }
-    if (!this.selectedId) return;
-    const sel = this.agvs.get(this.selectedId);
-    const task = sel?.currentTaskId ? this.tasksById.get(sel.currentTaskId) : undefined;
-    if (!task) return;
+    if (!key || !sel || !task) return;
     const pickup = this.nodeMap.get(task.pickup);
     const dropoff = this.nodeMap.get(task.dropoff);
     if (!pickup || !dropoff) return;
@@ -4018,6 +4054,16 @@ export class YardScene {
     }
     this.pmrem?.dispose();
     this.envTex?.dispose();
+    // The PMREM helper scene sits outside `this.scene`, so its dome geometry
+    // needs its own disposal (the sky material is shared with the main scene).
+    if (this.envScene) {
+      this.envScene.traverse((object) => {
+        const mesh = object as THREE.Mesh;
+        if (mesh.geometry) mesh.geometry.dispose();
+      });
+      this.envScene.clear();
+      this.envScene = null;
+    }
     this.composer?.dispose();
     this.bloomComposer?.dispose();
     this.renderer.dispose();

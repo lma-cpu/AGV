@@ -1,26 +1,20 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { AlertTriangle, Activity, ChevronDown, HeartPulse, Truck } from "lucide-react";
+import { AlertTriangle, Activity, ChevronDown, Truck } from "lucide-react";
 import { useStore } from "../../stores/useStore";
-import { Card, CardLabel, CardTitle, StatusBadge, ProgressBar, CountUp, ScrambleText } from "../ui/ui";
+import { Card, CardLabel, CardTitle, StatusBadge, ProgressBar, CountUp, ScrambleText, kpiTones, Skeleton } from "../ui/ui";
 import { Donut, Bars } from "./charts";
 import HeroScene from "./HeroScene";
 import { batteryColor, isChargingOrRouting } from "../../helpers/battery";
-import { activeCount, agvsOnly, cranesOnly, fleetActive } from "../../helpers/fleet";
+import { DEFAULT_LOW_BATTERY_THRESHOLD } from "../../helpers/battery";
+import { formatUtc } from "../../helpers/time";
+import { eventTargetView, focusEventTarget } from "../../helpers/events";
+import { activeCount, agvsOnly, cranesOnly } from "../../helpers/fleet";
 import type { LogEvent } from "../../types";
 
 /* ------------------------------------------------------------------ */
 /* Floating KPI HUD strip over the hero                                 */
 /* ------------------------------------------------------------------ */
-const KPI_TONES: Record<string, string> = {
-  default: "bg-slate-100 text-slate-600",
-  accent: "bg-accent-soft text-accent-strong",
-  blue: "bg-blue-50 text-blue-600",
-  amber: "bg-amber-50 text-amber-600",
-  red: "bg-rose-50 text-rose-600",
-  green: "bg-emerald-50 text-emerald-600",
-};
-
 function KpiStat({
   label,
   value,
@@ -34,18 +28,31 @@ function KpiStat({
   onClick?: () => void;
   tone?: "default" | "accent" | "blue" | "amber" | "red" | "green";
 }) {
+  const inner = (
+    <>
+      <span className={`p-1.5 rounded-lg ${kpiTones[tone]}`}>{icon}</span>
+      {/* Same anatomy as <Stat/>: label above, number below — the HUD used to
+          invert the order and read as a different design language. */}
+      <span className="text-left min-w-0">
+        <span className="block text-[9px] font-mono uppercase tracking-[0.08em] text-ink-faint whitespace-nowrap truncate">{label}</span>
+        <span className="block mt-px text-sm font-bold text-ink leading-tight">{value}</span>
+      </span>
+    </>
+  );
+  // Inert stats render as div — a button with no action is a focus trap.
+  if (!onClick) {
+    return (
+      <div className="flex items-center gap-2 px-2 sm:px-2.5 py-1 rounded-xl cursor-default">
+        {inner}
+      </div>
+    );
+  }
   return (
     <button
       onClick={onClick}
-      className={`flex items-center gap-2 px-2 sm:px-2.5 py-1 rounded-xl transition-colors ${
-        onClick ? "cursor-pointer hover:bg-white/70" : "cursor-default"
-      }`}
+      className={`flex items-center gap-2 px-2 sm:px-2.5 py-1 rounded-xl transition-colors cursor-pointer hover:bg-white/70`}
     >
-      <span className={`p-1.5 rounded-lg ${KPI_TONES[tone]}`}>{icon}</span>
-      <span className="text-left">
-        <span className="block text-sm font-bold text-ink leading-none">{value}</span>
-        <span className="block text-[9px] font-mono uppercase tracking-wide text-ink-faint mt-0.5">{label}</span>
-      </span>
+      {inner}
     </button>
   );
 }
@@ -121,7 +128,23 @@ function summarizeGroup(g: EventGroup): { title: string; sub?: string } {
 /* Dashboard view                                                      */
 /* ------------------------------------------------------------------ */
 export default function DashboardView() {
-  const { graph, fleet, events, tasks, selectedAgvId, selectAgv } = useStore();
+  const { graph, fleet, events, tasks, selectedAgvId, selectAgv, activeSpec } = useStore();
+
+  // First WS push hasn't landed yet — render skeletons instead of zeros that
+  // snap to real values a moment later.
+  const dataReady = fleet.length > 0 && graph.nodes.length > 0;
+
+  // timeAgo() reads Date.now() at render; without a ticker the labels freeze
+  // until the next WS push forces a re-render.
+  const [, setTimeTick] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => setTimeTick((t) => t + 1), 30_000);
+    return () => clearInterval(id);
+  }, []);
+
+  // The low-battery count follows the configured charge threshold (scenario
+  // spec) instead of a hardcoded number that disagrees with every other view.
+  const lowBatteryThreshold = activeSpec?.battery_threshold ?? DEFAULT_LOW_BATTERY_THRESHOLD;
 
   const metrics = useMemo(() => {
     const fleetAgvs = agvsOnly(fleet);
@@ -132,13 +155,17 @@ export default function DashboardView() {
     const disabled = fleetAgvs.filter((a) => a.status === "disabled").length;
     const avgBattery = fleetAgvs.length ? fleetAgvs.reduce((s, a) => s + a.battery, 0) / fleetAgvs.length : 0;
     const minBattery = fleetAgvs.length ? Math.min(...fleetAgvs.map((a) => a.battery)) : 0;
-    const lowBattery = fleetAgvs.filter((a) => a.battery <= 25).length;
+    const lowBattery = fleetAgvs.filter((a) => a.battery <= lowBatteryThreshold).length;
     const critical = events.filter((e) => e.severity === "critical").length;
     const warnings = events.filter((e) => e.severity === "warning").length;
     const chargingStations = graph.nodes.filter((n) => n.type === "charging").length;
-    const stationsOccupied = fleetAgvs.filter(
-      (a) => a.charging_state === "charging" && a.charging_station_destination
-    ).length;
+    // Same definition as the per-station tiles below: a station is occupied
+    // when an AGV is charging there OR is routed/towed toward it.
+    const stationsOccupied = new Set(
+      fleetAgvs
+        .filter((a) => (a.charging_state !== "not_charging" || a.is_charging) && a.charging_station_destination)
+        .map((a) => a.charging_station_destination)
+    ).size;
     return {
       agvCount: fleetAgvs.length,
       craneCount: cranesOnly(fleet).length,
@@ -155,23 +182,27 @@ export default function DashboardView() {
       chargingStations,
       stationsOccupied,
     };
-  }, [fleet, events, graph]);
+  }, [fleet, events, graph, lowBatteryThreshold]);
 
   const batteryBreakdown = useMemo(() => {
+    // Same thresholds as batteryColor() for high, and the configured low
+    // threshold for the low bucket — the old hardcoded 20% disagreed with
+    // every threshold-driven surface.
     const buckets = { high: 0, mid: 0, low: 0 };
     for (const a of agvsOnly(fleet)) {
-      if (a.battery > 60) buckets.high += 1;
-      else if (a.battery > 20) buckets.mid += 1;
+      if (a.battery > 50) buckets.high += 1;
+      else if (a.battery > lowBatteryThreshold) buckets.mid += 1;
       else buckets.low += 1;
     }
     return buckets;
-  }, [fleet]);
+  }, [fleet, lowBatteryThreshold]);
 
   const taskBars = useMemo(
     () => [
       { label: "Pending", value: tasks.pending.length },
       { label: "Active", value: tasks.active.length },
-      { label: "Done", value: Math.min(tasks.completed.length, 20) },
+      // Never cap silently — a capped bar flatlines and lies.
+      { label: "Done", value: tasks.completed.length },
     ],
     [tasks]
   );
@@ -205,7 +236,8 @@ export default function DashboardView() {
     document.getElementById("alerts-panel")?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
-  const routeEfficiency = fleetActive(agvsOnly(fleet)) ? Math.round((metrics.active / metrics.agvCount) * 100) : null;
+  // Utilization is meaningful even at 0% — hiding the KPI reads as a glitch.
+  const utilization = metrics.agvCount > 0 ? Math.round((metrics.active / metrics.agvCount) * 100) : 0;
   const alertTotal = metrics.critical + metrics.warnings;
 
   return (
@@ -221,6 +253,7 @@ export default function DashboardView() {
         </div>
 
         {/* Floating KPI HUD strip */}
+        {dataReady && (
         <div className="absolute top-[88px] sm:top-24 left-1/2 -translate-x-1/2 z-20">
           <AnimatePresence initial={false}>
             {!kpiCollapsed ? (
@@ -239,22 +272,11 @@ export default function DashboardView() {
                   tone="accent"
                 />
                 <KpiDivider />
-                {routeEfficiency !== null && (
-                  <>
-                    <KpiStat
-                      label="Route"
-                      value={<CountUp to={routeEfficiency} suffix="%" />}
-                      icon={<Activity className="w-3.5 h-3.5" />}
-                      tone="blue"
-                    />
-                    <KpiDivider />
-                  </>
-                )}
                 <KpiStat
-                  label="Health"
-                  value={<CountUp to={Math.round(metrics.avgBattery)} suffix="%" />}
-                  icon={<HeartPulse className="w-3.5 h-3.5" />}
-                  tone={metrics.avgBattery > 50 ? "green" : "amber"}
+                  label="Util"
+                  value={<CountUp to={utilization} suffix="%" />}
+                  icon={<Activity className="w-3.5 h-3.5" />}
+                  tone="blue"
                 />
                 <KpiDivider />
                 <KpiStat
@@ -291,6 +313,7 @@ export default function DashboardView() {
             )}
           </AnimatePresence>
         </div>
+        )}
 
         {/* Bottom-left hero chip: live legend */}
         {/* Bottom-right hero chip: click hint */}
@@ -313,7 +336,7 @@ export default function DashboardView() {
               transition={{ delay: 0.6 }}
               className="card !py-1.5 !px-3 text-[10px] font-mono text-ink-faint pointer-events-none"
             >
-              Click an AGV for details
+              Click an AGV · details open in Fleet
             </motion.div>
           </div>
         )}
@@ -321,13 +344,14 @@ export default function DashboardView() {
 
       {/* ---------------------------- LOWER GRID ---------------------------- */}
       <div className="w-[min(1240px,100%-2rem)] mx-auto">
+        {dataReady ? (
         <section className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-12 gap-5">
         {/* Task Queue */}
         <Card className="xl:col-span-4 col-span-2" tilt>
           <div className="flex items-start justify-between">
             <div>
               <CardLabel>Task Queue</CardLabel>
-              <CardTitle className="mt-1">{tasks.pending.length + tasks.active.length} active queue</CardTitle>
+              <CardTitle className="mt-1">{tasks.active.length} active · {tasks.pending.length} queued</CardTitle>
             </div>
             <StatusBadge label={tasks.active.length > 0 ? "dispatching" : "clear"} tone="blue" />
           </div>
@@ -360,15 +384,15 @@ export default function DashboardView() {
           <div className="mt-3 grid grid-cols-3 gap-1.5 text-center">
             <div className="rounded-lg bg-emerald-50 py-1.5">
               <div className="text-sm font-bold text-emerald-600">{batteryBreakdown.high}</div>
-              <div className="text-[9px] font-mono text-emerald-600/70">High &gt;60</div>
+              <div className="text-[9px] font-mono text-emerald-600/70">High &gt;50</div>
             </div>
             <div className="rounded-lg bg-amber-50 py-1.5">
               <div className="text-sm font-bold text-amber-600">{batteryBreakdown.mid}</div>
-              <div className="text-[9px] font-mono text-amber-600/70">Mid 20–60</div>
+              <div className="text-[9px] font-mono text-amber-600/70">{Math.round(lowBatteryThreshold)}–50</div>
             </div>
             <div className="rounded-lg bg-rose-50 py-1.5">
               <div className="text-sm font-bold text-rose-600">{batteryBreakdown.low}</div>
-              <div className="text-[9px] font-mono text-rose-600/70">Low &lt;20</div>
+              <div className="text-[9px] font-mono text-rose-600/70">Low ≤{Math.round(lowBatteryThreshold)}</div>
             </div>
           </div>
           {metrics.lowBattery > 0 && (
@@ -421,22 +445,29 @@ export default function DashboardView() {
                 const s = summarizeGroup(g);
                 const open = expanded.has(g.key);
                 const multi = g.events.length > 1;
+                const target = eventTargetView(latest);
                 return (
                   <motion.div
                     key={g.key}
                     initial={{ opacity: 0, x: -8 }}
                     animate={{ opacity: 1, x: 0 }}
                     transition={{ duration: 0.3 }}
-                    className="rounded-xl border border-line bg-slate-50/50"
+                    className="rounded-xl border border-line bg-slate-50/50 overflow-hidden"
                   >
                     <button
-                      onClick={() => multi && toggleGroup(g.key)}
-                      className={`w-full flex items-start gap-2.5 px-3 py-2 text-left ${multi ? "cursor-pointer" : "cursor-default"}`}
+                      onClick={() => (multi ? toggleGroup(g.key) : focusEventTarget(latest))}
+                      className={`w-full flex items-start gap-2.5 px-3 py-2 text-left transition-colors ${
+                        multi
+                          ? "cursor-pointer hover:bg-slate-100/70"
+                          : target
+                            ? "cursor-pointer hover:bg-accent-soft/60"
+                            : "cursor-default"
+                      }`}
                     >
                       <span className="mt-0.5">{severityDot(latest.severity)}</span>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
-                          <span className="text-[9px] font-mono text-ink-faint">{formatTime(latest.timestamp)}</span>
+                          <span className="text-[9px] font-mono text-ink-faint">{formatUtc(latest.timestamp)}</span>
                           {latest.agv_id && <span className="text-[9px] font-mono text-accent-strong">{latest.agv_id}</span>}
                           {latest.severity !== "info" && (
                             <StatusBadge label={latest.severity} tone={latest.severity === "critical" ? "red" : "amber"} />
@@ -466,7 +497,7 @@ export default function DashboardView() {
                           <div className="pl-7 pr-3 pb-2 space-y-1 border-t border-line">
                             {g.events.map((e) => (
                               <div key={e.id} className="flex items-start gap-2 text-[10px] font-mono text-ink-soft pt-1.5">
-                                <span className="text-ink-faint shrink-0">{formatTime(e.timestamp)}</span>
+                                <span className="text-ink-faint shrink-0">{formatUtc(e.timestamp)}</span>
                                 {e.agv_id && <span className="text-accent-strong shrink-0">{e.agv_id}</span>}
                                 <span className="leading-snug">{e.message}</span>
                               </div>
@@ -497,24 +528,74 @@ export default function DashboardView() {
                 No warnings or critical alerts
               </div>
             )}
-            {alertEvents.map((ev) => (
-              <div key={ev.id} className="flex items-start gap-2.5 rounded-xl border border-line bg-slate-50/50 px-3 py-2">
-                <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-amber-500" />
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <span className="text-[9px] font-mono text-ink-faint">{formatTime(ev.timestamp)}</span>
-                    {ev.agv_id && <span className="text-[9px] font-mono text-accent-strong">{ev.agv_id}</span>}
-                    <span className="ml-auto text-[9px] font-mono text-ink-faint">{timeAgo(ev.timestamp)}</span>
+            {alertEvents.map((ev) => {
+              const target = eventTargetView(ev);
+              const row = (
+                <>
+                  <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-amber-500" />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[9px] font-mono text-ink-faint">{formatUtc(ev.timestamp)}</span>
+                      {ev.agv_id && <span className="text-[9px] font-mono text-accent-strong">{ev.agv_id}</span>}
+                      <span className="ml-auto text-[9px] font-mono text-ink-faint">{timeAgo(ev.timestamp)}</span>
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-ink leading-snug">{ev.message}</div>
                   </div>
-                  <div className="mt-0.5 text-[11px] text-ink leading-snug">{ev.message}</div>
+                </>
+              );
+              return target ? (
+                <button
+                  key={ev.id}
+                  onClick={() => focusEventTarget(ev)}
+                  title={target === "fleet" ? `Go to ${ev.agv_id}` : "Go to Tasks"}
+                  className="w-full text-left flex items-start gap-2.5 rounded-xl border border-line bg-slate-50/50 px-3 py-2 cursor-pointer transition-colors hover:border-accent/40 hover:bg-accent-soft/60"
+                >
+                  {row}
+                </button>
+              ) : (
+                <div key={ev.id} className="flex items-start gap-2.5 rounded-xl border border-line bg-slate-50/50 px-3 py-2">
+                  {row}
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </Card>
         </section>
+        ) : (
+          <LowerGridSkeleton />
+        )}
       </div>
     </div>
+  );
+}
+
+/* Mirrors the lower grid's layout so the swap to real cards doesn't jump. */
+function LowerGridSkeleton() {
+  return (
+    <section className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-12 gap-5">
+      {[0, 1, 2].map((i) => (
+        <Card key={i} className="xl:col-span-4 col-span-2" hover={false}>
+          <Skeleton className="h-2.5 w-20" />
+          <Skeleton className="mt-2 h-5 w-36" />
+          <Skeleton className="mt-6 h-[92px] w-full" />
+          <div className="mt-3 space-y-1.5">
+            <Skeleton className="h-3 w-full" />
+            <Skeleton className="h-3 w-4/5" />
+          </div>
+        </Card>
+      ))}
+      {[0, 1].map((i) => (
+        <Card key={`p${i}`} className="xl:col-span-6 col-span-2" hover={false}>
+          <Skeleton className="h-2.5 w-16" />
+          <Skeleton className="mt-2 h-5 w-28" />
+          <div className="mt-4 space-y-2">
+            {[0, 1, 2, 3, 4].map((j) => (
+              <Skeleton key={j} className="h-11 w-full" />
+            ))}
+          </div>
+        </Card>
+      ))}
+    </section>
   );
 }
 
@@ -524,8 +605,4 @@ function severityDot(severity: string) {
     severity === "warning" ? "bg-amber-400" :
     severity === "info" ? "bg-blue-400" : "bg-emerald-400";
   return <span className={`inline-block w-1.5 h-1.5 rounded-full ${cls}`} />;
-}
-
-function formatTime(ts: number): string {
-  return new Date(ts * 1000).toISOString().slice(11, 19);
 }

@@ -60,6 +60,7 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
   const [localComparison, setLocalComparison] = useState<{ path: string[]; cost: number; nodes_expanded: number } | null>(null);
   const [localDijkPath, setLocalDijkPath] = useState<string[]>([]);
   const [localDijkTimeMs, setLocalDijkTimeMs] = useState(0);
+  const [searchError, setSearchError] = useState("");
   const [hoverInfo, setHoverInfo] = useState<{ x: number; y: number; content: string } | null>(null);
   const pz = usePanZoom({ viewW: MAP_W, viewH: MAP_H });
   const fleetState = useFleetState();
@@ -87,13 +88,10 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
   }, [fleetState]);
   const maxSpeed = useMemo(() => Math.max(...speeds.values(), 1), [speeds]);
 
-  // Start/Goal markers follow the selected AGV's route; otherwise they mirror
-  // the A* popup's START/GOAL dropdowns.
-  const selectedAgv = useMemo(() => fleet.find((a) => a.id === selectedAgvId), [fleet, selectedAgvId]);
-  const markerStart = selectedAgv ? (selectedAgv.path[0] || selectedAgv.current_node) : localStart;
-  const markerEnd = selectedAgv
-    ? (selectedAgv.path[selectedAgv.path.length - 1] || selectedAgv.destination || "")
-    : localEnd;
+  // START/GOAL markers always mirror the A* popup's dropdowns. (They used to
+  // silently switch to the selected AGV's route endpoints, which read as a bug.)
+  const markerStart = localStart;
+  const markerEnd = localEnd;
 
   const nodeMap = useMemo(() => {
     const m = new Map<string, { x: number; y: number }>();
@@ -105,6 +103,7 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
     const start = s || localStart;
     const goal = g || localEnd;
     const withDijkstra = includeDijkstra ?? localDijkstra;
+    setSearchError("");
     try {
       const data = await apiReq<PathSearchResult>(`/api/path/astar?start=${start}&goal=${goal}`);
       setLocalPath(data.path || []);
@@ -123,8 +122,11 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
         setLocalDijkPath(data2.path || []);
         setLocalDijkTimeMs(data2.planning_time_ms || 0);
       }
-    } catch {
-      console.error("Search failed");
+    } catch (err) {
+      // Surface the failure in the popup — silently keeping the previous
+      // (now wrong) path/stats is worse than no answer.
+      setSearchError(err instanceof Error ? err.message : "Search failed");
+      autoRanRef.current = false; // allow the boot auto-run to retry
     }
   }, [localDijkstra, localEnd, localStart, setEndNode, setStartNode]);
 
@@ -132,7 +134,7 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
     if (!autoRun || graph.nodes.length === 0 || autoRanRef.current) return;
     autoRanRef.current = true;
     runSearch();
-  }, [autoRun, graph.nodes.length, runSearch]);
+  }, [autoRun, graph.nodes.length, runSearch, searchError]);
 
   // Animation
   useEffect(() => {
@@ -224,6 +226,13 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
     [graph]
   );
 
+  // Station names come from the graph — the legend used to hardcode
+  // "Charge-1 / Charge-2 / Charge-3" while a 4th station exists.
+  const chargingNodes = useMemo(
+    () => graph.nodes.filter((n) => n.type === "charging").map((n) => n.id),
+    [graph]
+  );
+
   return (
     <div className="relative w-full h-full bg-[var(--map-bg)] overflow-hidden">
       {/* A* toggle button */}
@@ -247,7 +256,6 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
         viewBox={`0 0 ${MAP_W} ${MAP_H}`}
         className="w-full h-full touch-none select-none cursor-grab active:cursor-grabbing"
         preserveAspectRatio="xMidYMid meet"
-        onWheel={pz.onWheel}
         onPointerDown={pz.onPointerDown}
         onPointerMove={onSvgPointerMove}
         onPointerUp={pz.onPointerUp}
@@ -272,7 +280,9 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
         {/* Facility labels */}
         <rect x={785} y={505} width={190} height={30} rx="4" fill="var(--map-charge-fill)" stroke="var(--map-charge-stroke)" strokeWidth="1" />
         <text x={880} y={522} textAnchor="middle" fontSize="8" fill="var(--map-charge-text)" fontFamily="var(--font-mono)" fontWeight="600">CHARGING STATION</text>
-        <text x={880} y={532} textAnchor="middle" fontSize="6" fill="var(--map-charge-sub)" fontFamily="var(--font-mono)">Charge-1 / Charge-2 / Charge-3</text>
+        <text x={880} y={532} textAnchor="middle" fontSize="6" fill="var(--map-charge-sub)" fontFamily="var(--font-mono)">
+          {chargingNodes.length > 0 ? chargingNodes.join(" / ") : "—"}
+        </text>
         <rect x={15} y={505} width={70} height={30} rx="4" fill="var(--map-gate-fill)" stroke="var(--map-gate-stroke)" strokeWidth="1" />
         <text x={50} y={518} textAnchor="middle" fontSize="8" fill="var(--map-gate-text)" fontFamily="var(--font-mono)" fontWeight="600">GATE</text>
         <text x={50} y={528} textAnchor="middle" fontSize="6" fill="var(--map-gate-sub)" fontFamily="var(--font-mono)">Exit / Entry</text>
@@ -306,8 +316,9 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
           );
         })}
 
-        {/* Dijkstra comparison path (hidden when identical to A* to avoid overlap) */}
-        {!selectedAgvId && localDijkstra && !pathsIdentical && localDijkPath.length > 1 && localDijkPath.map((nodeId, i) => {
+        {/* Dijkstra comparison path (hidden when identical to A* to avoid overlap).
+            Search visualizations coexist with AGV selection instead of being erased by it. */}
+        {localDijkstra && !pathsIdentical && localDijkPath.length > 1 && localDijkPath.map((nodeId, i) => {
           if (i === 0) return null;
           const prev = nodeMap.get(localDijkPath[i - 1]), curr = nodeMap.get(nodeId);
           if (!prev || !curr) return null;
@@ -356,14 +367,14 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
         ))}
 
         {/* A* search visualization — explored edges light up as the search advances */}
-        {!selectedAgvId && localShowProcess && exploredEdges.map((e) => (
+        {localShowProcess && exploredEdges.map((e) => (
           <line key={`explored-${e.key}`} x1={e.x1} y1={e.y1} x2={e.x2} y2={e.y2}
             stroke="var(--map-explored)" strokeWidth={2} strokeLinecap="round"
             className="map-explored-edge"
             opacity={searchComplete ? 0.3 : 0.85} />
         ))}
 
-        {!selectedAgvId && localShowProcess && currentNode && (() => {
+        {localShowProcess && currentNode && (() => {
           const pos = nodeMap.get(currentNode.node);
           if (!pos) return null;
           return (
@@ -374,7 +385,7 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
         })()}
 
         {/* A* final path — draws in after the explored-edge animation completes */}
-        {!selectedAgvId && searchComplete && pathDraw && (
+        {searchComplete && pathDraw && (
           <motion.path
             d={pathDraw.d}
             fill="none"
@@ -398,9 +409,7 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
               <circle cx={n.x} cy={n.y}
                 r={n.type === "crane" ? 6 : isWaypoint ? 4 : 5}
                 fill={nodeColor(n.type)} stroke="var(--map-node-stroke)" strokeWidth={1.5}
-                className="cursor-pointer"
                 data-no-pan="true"
-                onClick={(e) => { e.stopPropagation(); selectAgv(fleet.find(a => a.current_node === n.id)?.id || null); }}
                 onMouseEnter={(e) => { const r = pz.svgRef.current?.getBoundingClientRect(); if (r) setHoverInfo({ x: e.clientX - r.left, y: e.clientY - r.top, content: `${n.id} (${n.type})` }); }}
                 onMouseLeave={() => setHoverInfo(null)}
               />
@@ -524,6 +533,12 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
             Run A*
           </GlowButton>
 
+          {searchError && (
+            <div className="mb-3 rounded-xl border border-rose-300 bg-rose-50 px-2 py-1.5 text-[10px] font-mono text-rose-600">
+              {searchError}
+            </div>
+          )}
+
           {localPath.length > 1 && (
             <div className="grid grid-cols-3 gap-1 mb-3">
               <div className="bg-slate-50 rounded-lg px-2 py-1 text-center">
@@ -552,7 +567,7 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
                   <div>Time <span className="font-semibold text-ink">{localTimeMs.toFixed(1)}ms</span></div>
                 </div>
                 <div className="bg-white rounded-lg px-2 py-1.5 dark:bg-slate-200">
-                  <div className="text-[9px] font-mono text-slate-400 mb-0.5">Dijkstra</div>
+                  <div className="text-[9px] font-mono text-ink-soft mb-0.5">Dijkstra</div>
                   <div>Cost <span className="font-semibold text-ink">{Number.isFinite(localComparison.cost) ? localComparison.cost.toFixed(1) : "∞"}</span></div>
                   <div>Nodes <span className="font-semibold text-ink">{localComparison.nodes_expanded}</span></div>
                   <div>Time <span className="font-semibold text-ink">{localDijkTimeMs.toFixed(1)}ms</span></div>
@@ -580,7 +595,7 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
             </label>
             {localShowProcess && (
               <div>
-                <label className="text-[9px] font-mono text-ink-faint block mb-0.5">SPEED: {localSpeed.toFixed(1)}x</label>
+                <label className="text-[9px] font-mono text-ink-faint block mb-0.5">ANIMATION SPEED: {localSpeed.toFixed(1)}x</label>
                 <input type="range" min={0.25} max={5} step={0.25} value={localSpeed}
                   onChange={(e) => setLocalSpeed(parseFloat(e.target.value))}
                   className="w-full h-1 accent-[var(--color-accent)]" />

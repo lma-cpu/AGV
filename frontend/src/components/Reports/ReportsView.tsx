@@ -1,8 +1,22 @@
 import { useMemo, useState } from "react";
-import { BatteryCharging, CheckCircle2, Download, FileSpreadsheet, FileText, Printer, X } from "lucide-react";
+import {
+  AlertTriangle,
+  BatteryCharging,
+  BatteryLow,
+  CheckCircle2,
+  Download,
+  LifeBuoy,
+  OctagonX,
+  Receipt,
+  Repeat,
+  X,
+} from "lucide-react";
 import { useStore } from "../../stores/useStore";
-import { Card, CardTitle, PageHeader, StatusBadge, ProgressBar, Stat, GlowButton } from "../ui/ui";
-import type { Task } from "../../types";
+import { Card, CardLabel, CardTitle, PageHeader, StatusBadge, ProgressBar, GlowButton } from "../ui/ui";
+import { formatUtc } from "../../helpers/time";
+import { focusEventTarget } from "../../helpers/events";
+import { DEFAULT_LOW_BATTERY_THRESHOLD } from "../../helpers/battery";
+import type { LogEvent, Task } from "../../types";
 import { agvsOnly } from "../../helpers/fleet";
 
 type ReportKey = "battery" | "tasks";
@@ -23,25 +37,52 @@ interface TaskReport {
   completed: number;
   total: number;
   completionRate: number;
-  lastHour: number;
-  lastDay: number;
+  /** Sim-time window applied to completions/durations; null = whole run. */
+  windowS: number | null;
+  completedInWindow: number;
   avgMinutes: number | null;
   rows: Task[];
 }
 
-const REPORTS: { key: ReportKey; label: string; desc: string; icon: typeof BatteryCharging }[] = [
+const REPORTS: { key: ReportKey; label: string; desc: string; icon: typeof BatteryCharging; file: string }[] = [
   {
     key: "battery",
     label: "Battery & Charging Report",
-    desc: "Battery levels, charging sessions and station utilization.",
+    desc: "Snapshot of battery levels, charging sessions and station utilization.",
     icon: BatteryCharging,
+    file: "battery-charging-report.csv",
   },
   {
     key: "tasks",
     label: "Task Fulfillment Report",
-    desc: "Throughput, completion rates and SLA adherence.",
+    desc: "Task throughput, completion progress and durations for the selected window.",
     icon: CheckCircle2,
+    file: "task-fulfillment-report.csv",
   },
+];
+
+/* Sim-time windows. Events/task timestamps are simulation seconds, so these
+   compare against the sim clock — wall-clock windows break when speed ≠ 1. */
+const WINDOWS: { key: string; label: string; long: string; seconds: number | null }[] = [
+  { key: "30m", label: "30m", long: "last 30m", seconds: 1800 },
+  { key: "1h", label: "1h", long: "last 1h", seconds: 3600 },
+  { key: "all", label: "All", long: "whole run", seconds: null },
+];
+
+/* Exception taxonomy — the first thing an ops manager reads. */
+interface ExceptionGroup {
+  key: string;
+  label: string;
+  match: (type: string) => boolean;
+  icon: typeof AlertTriangle;
+}
+
+const EXCEPTION_GROUPS: ExceptionGroup[] = [
+  { key: "stuck", label: "Stuck vehicles", match: (t) => t === "stuck", icon: AlertTriangle },
+  { key: "depleted", label: "Battery depleted", match: (t) => t === "battery_depleted", icon: BatteryLow },
+  { key: "disabled", label: "AGVs disabled", match: (t) => t === "agv_disabled", icon: OctagonX },
+  { key: "rescue", label: "Rescues dispatched", match: (t) => t.startsWith("rescue"), icon: LifeBuoy },
+  { key: "thrash", label: "Reroute thrashing", match: (t) => t === "reroute_thrashing", icon: Repeat },
 ];
 
 function downloadText(filename: string, content: string) {
@@ -56,6 +97,15 @@ function downloadText(filename: string, content: string) {
 
 const nowISO = () => new Date().toISOString().slice(0, 19).replace("T", " ");
 
+// Quote a CSV cell when it contains separators/quotes so stray commas in
+// node names or statuses can't corrupt rows.
+const csvCell = (v: unknown): string => {
+  const s = String(v);
+  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
+
+const csvRow = (...cells: unknown[]): string => cells.map(csvCell).join(",");
+
 function fmtDur(s: number): string {
   if (!s) return "—";
   if (s < 60) return `${s.toFixed(0)}s`;
@@ -64,18 +114,31 @@ function fmtDur(s: number): string {
 }
 
 export default function ReportsView() {
-  const { fleet, events, tasks, graph, kpis, simTime } = useStore();
-  const [open, setOpen] = useState<ReportKey | null>(null);
-  const [exported, setExported] = useState(false);
+  const { fleet, events, tasks, graph, kpis, simTime, activeSpec, pushToast } = useStore();
+  const [open, setOpen] = useState<ReportKey[]>([]);
+  const [winKey, setWinKey] = useState("all");
+  // Stamp of the most recent CSV generation. It updates on every download —
+  // a mount-frozen stamp claimed files were generated minutes before they
+  // actually were.
+  const [generatedAt, setGeneratedAt] = useState(nowISO);
 
-  const summary = useMemo(() => {
-    const agvFleet = agvsOnly(fleet);
-    const enRoute = agvFleet.filter((a) => a.status === "en_route").length;
-    const avgBattery = agvFleet.length ? agvFleet.reduce((s, a) => s + a.battery, 0) / agvFleet.length : 0;
-    const totalTasks = tasks.pending.length + tasks.active.length + tasks.completed.length;
-    const warnings = events.filter((e) => e.severity !== "info").length;
-    return { fleet: agvFleet.length, enRoute, avgBattery, totalTasks, warnings };
-  }, [fleet, events, tasks]);
+  const win = WINDOWS.find((w) => w.key === winKey) ?? WINDOWS[2];
+
+  const toggleOpen = (key: ReportKey) => {
+    setOpen((prev) => {
+      const isOpen = prev.includes(key);
+      if (!isOpen) {
+        requestAnimationFrame(() => {
+          document.getElementById(`report-detail-${key}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+        });
+      }
+      return isOpen ? prev.filter((k) => k !== key) : [...prev, key];
+    });
+  };
+
+  // Same configured threshold the Dashboard and Simulation pages use — this
+  // report previously hardcoded 20% and disagreed with every other view.
+  const lowThreshold = activeSpec?.battery_threshold ?? DEFAULT_LOW_BATTERY_THRESHOLD;
 
   const batteryReport = useMemo<BatteryReport>(() => {
     const agvFleet = agvsOnly(fleet);
@@ -98,18 +161,19 @@ export default function ReportsView() {
     const avgBattery = agvFleet.length ? agvFleet.reduce((s, a) => s + a.battery, 0) / agvFleet.length : 0;
     const charging = agvFleet.filter((a) => a.status === "charging").length;
     const routing = agvFleet.filter((a) => a.charging_state === "routing_to_station").length;
-    const low = agvFleet.filter((a) => a.battery <= 20).length;
+    const low = agvFleet.filter((a) => a.battery <= lowThreshold).length;
     return { rows, stations, avgBattery, charging, routing, low, total: agvFleet.length };
-  }, [fleet, graph]);
+  }, [fleet, graph, lowThreshold]);
 
   const taskReport = useMemo<TaskReport>(() => {
     const total = tasks.pending.length + tasks.active.length + tasks.completed.length;
     const completionRate = total ? Math.round((tasks.completed.length / total) * 100) : 0;
     const now = simTime;
-    const lastHour = tasks.completed.filter((t) => (t.completed_at || 0) > now - 3600).length;
-    const lastDay = tasks.completed.filter((t) => (t.completed_at || 0) > now - 86400).length;
-    const durations = tasks.completed
-      .filter((t) => t.completed_at && t.created_at)
+    const w = WINDOWS.find((x) => x.key === winKey)?.seconds ?? null;
+    const inWindow = (ts: number) => ts > 0 && (w === null || now - ts <= w);
+    const completedInWindow = tasks.completed.filter((t) => inWindow(t.completed_at || 0));
+    const durations = completedInWindow
+      .filter((t) => t.created_at)
       .map((t) => (t.completed_at! - t.created_at) / 60);
     const avgMinutes = durations.length ? durations.reduce((s, d) => s + d, 0) / durations.length : null;
     const rows = [...tasks.completed, ...tasks.active, ...tasks.pending].sort(
@@ -121,50 +185,84 @@ export default function ReportsView() {
       completed: tasks.completed.length,
       total,
       completionRate,
-      lastHour,
-      lastDay,
+      windowS: w,
+      completedInWindow: completedInWindow.length,
       avgMinutes,
       rows,
     };
-  }, [tasks, simTime]);
+  }, [tasks, simTime, winKey]);
 
-  const batteryCsv = useMemo(() => {
+  const exceptionRows = useMemo(() => {
+    const now = simTime;
+    const w = WINDOWS.find((x) => x.key === winKey)?.seconds ?? null;
+    const inWindow = (ts: number) => w === null || now - ts <= w;
+    return EXCEPTION_GROUPS.map((g) => {
+      const evs = events
+        .filter((e) => g.match(e.type) && inWindow(e.timestamp))
+        .sort((a, b) => b.timestamp - a.timestamp);
+      return {
+        ...g,
+        count: evs.length,
+        last: evs[0] as LogEvent | undefined,
+      };
+    });
+  }, [events, simTime, winKey]);
+  const exceptionTotal = exceptionRows.reduce((s, g) => s + g.count, 0);
+
+  // CSV builders take the generation stamp at call time so downloads are
+  // stamped when they actually happen, not when the page was mounted.
+  const buildBatteryCsv = (stamp: string): string => {
     const lines = [
       "Battery & Charging Report",
-      `Generated,${nowISO()}`,
+      `Generated,${stamp}`,
+      "Scope,live snapshot (current sim state)",
       "",
       "Fleet size," + batteryReport.total,
       `Average battery,${batteryReport.avgBattery.toFixed(1)}%`,
       `Charging,${batteryReport.charging}`,
       `Routing to station,${batteryReport.routing}`,
-      `Low battery (<=20%),${batteryReport.low}`,
+      `Low battery (<=${lowThreshold}%),${batteryReport.low}`,
       "",
       "Station,Status,Routing",
-      ...batteryReport.stations.map((s) => `${s.id},${s.busy ? "busy" : "free"},${s.routing}`),
+      ...batteryReport.stations.map((s) => csvRow(s.id, s.busy ? "busy" : "free", s.routing)),
       "",
       "AGV ID,Battery %,Status,Charging state,Destination",
-      ...batteryReport.rows.map((r) => `${r.id},${r.battery.toFixed(1)},${r.status},${r.charging_state},${r.destination}`),
+      ...batteryReport.rows.map((r) =>
+        csvRow(r.id, r.battery.toFixed(1), r.status, r.charging_state, r.destination)
+      ),
     ];
     return lines.join("\n");
-  }, [batteryReport]);
+  };
 
-  const tasksCsv = useMemo(() => {
+  const buildTasksCsv = (stamp: string): string => {
     const lines = [
       "Task Fulfillment Report",
-      `Generated,${nowISO()}`,
+      `Generated,${stamp}`,
+      `Window,${win.long} (simulation time)`,
       "",
       "Total tasks," + taskReport.total,
       `Pending,${taskReport.pending}`,
       `Active,${taskReport.active}`,
-      `Completed,${taskReport.completed}`,
-      `Completion rate,${taskReport.completionRate}%`,
-      `Completed last hour,${taskReport.lastHour}`,
-      `Completed last 24h,${taskReport.lastDay}`,
-      `Avg completion time (min),${taskReport.avgMinutes !== null ? taskReport.avgMinutes.toFixed(1) : "—"}`,
+      `Completed (whole run),${taskReport.completed}`,
+      `Completed share of all tasks (%),${taskReport.completionRate}`,
+      `Completed in window (${win.long}),${taskReport.completedInWindow}`,
+      `Avg completion time in window (min),${taskReport.avgMinutes !== null ? taskReport.avgMinutes.toFixed(1) : "—"}`,
+    ];
+    if (kpis) {
+      lines.push(
+        `Throughput (moves/hr),${kpis.moves_per_hour.toFixed(2)}`,
+        `p50 task latency (s),${kpis.p50_task_latency_s.toFixed(1)}`,
+        `p95 task latency (s),${kpis.p95_task_latency_s.toFixed(1)}`,
+        `Fleet cost ($),${kpis.fleet_cost.toFixed(2)}`,
+        `Energy cost ($),${kpis.energy_cost.toFixed(2)}`,
+        `Cost per move ($),${kpis.cost_per_move.toFixed(3)}`
+      );
+    }
+    lines.push(
       "",
       "Task ID,Pickup,Dropoff,Priority,Status,Assigned AGV,Created,Completed,Duration (min)",
       ...taskReport.rows.map((t) =>
-        [
+        csvRow(
           t.id,
           t.pickup_node,
           t.dropoff_node,
@@ -173,18 +271,28 @@ export default function ReportsView() {
           t.assigned_agv || "—",
           t.created_at ? new Date(t.created_at * 1000).toISOString().slice(0, 19).replace("T", " ") : "—",
           t.completed_at ? new Date(t.completed_at * 1000).toISOString().slice(0, 19).replace("T", " ") : "—",
-          t.completed_at && t.created_at ? ((t.completed_at - t.created_at) / 60).toFixed(1) : "—",
-        ].join(",")
-      ),
-    ];
+          t.completed_at && t.created_at ? ((t.completed_at - t.created_at) / 60).toFixed(1) : "—"
+        )
+      )
+    );
     return lines.join("\n");
-  }, [taskReport]);
+  };
 
-  const exportAll = () => {
-    downloadText("battery-charging-report.csv", batteryCsv);
-    downloadText("task-fulfillment-report.csv", tasksCsv);
-    setExported(true);
-    setTimeout(() => setExported(false), 2000);
+  const generateCsv = (key: ReportKey): { file: string; content: string } => {
+    const stamp = nowISO();
+    setGeneratedAt(stamp);
+    return key === "battery"
+      ? { file: REPORTS[0].file, content: buildBatteryCsv(stamp) }
+      : { file: REPORTS[1].file, content: buildTasksCsv(stamp) };
+  };
+
+  const exportAll = async () => {
+    downloadText(REPORTS[0].file, generateCsv("battery").content);
+    // Browsers can block a second programmatic download fired in the same
+    // tick — space them out.
+    await new Promise((r) => setTimeout(r, 400));
+    downloadText(REPORTS[1].file, generateCsv("tasks").content);
+    pushToast(`Reports exported (${win.long}).`, "success");
   };
 
   return (
@@ -192,10 +300,31 @@ export default function ReportsView() {
       <PageHeader
         eyebrow="Documents & Exports"
         title="Reports"
-        subtitle="Generated summaries of fleet operations and yard activity"
+        subtitle="Summaries of fleet operations for the selected simulation window"
         right={
-          <div className="flex items-center gap-2">
-            <StatusBadge label={exported ? "exported" : "auto-generated"} tone={exported ? "green" : "blue"} />
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Sim-time window selector — drives task metrics + exceptions */}
+            <div
+              role="group"
+              aria-label="Report time window"
+              className="flex items-center gap-0.5 bg-slate-50/80 border border-line rounded-xl p-1"
+            >
+              {WINDOWS.map((w) => (
+                <button
+                  key={w.key}
+                  onClick={() => setWinKey(w.key)}
+                  aria-pressed={winKey === w.key}
+                  title={w.seconds === null ? "Whole run" : `Last ${w.label} of simulation time`}
+                  className={`px-2.5 py-1 rounded-lg text-[10px] font-mono transition-colors ${
+                    winKey === w.key
+                      ? "bg-gradient-to-r from-indigo-500 to-violet-600 text-white shadow-[0_6px_16px_-8px_rgba(99,102,241,0.9)]"
+                      : "text-ink-soft hover:text-ink"
+                  }`}
+                >
+                  {w.label}
+                </button>
+              ))}
+            </div>
             <GlowButton onClick={exportAll} className="px-3 py-2 text-xs font-medium">
               <Download className="w-3.5 h-3.5" /> Export All
             </GlowButton>
@@ -203,17 +332,87 @@ export default function ReportsView() {
         }
       />
 
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
-        <Stat label="Fleet size" value={summary.fleet} icon={<FileText className="w-3.5 h-3.5" />} />
-        <Stat label="Tasks this window" value={summary.totalTasks} icon={<FileSpreadsheet className="w-3.5 h-3.5" />} tone="blue" />
-        <Stat label="Avg battery" value={`${summary.avgBattery.toFixed(0)}%`} icon={<FileText className="w-3.5 h-3.5" />} tone="green" />
-        <Stat label="Warnings flagged" value={summary.warnings} icon={<FileText className="w-3.5 h-3.5" />} tone={summary.warnings > 0 ? "amber" : "green"} />
+      {/* The old summary stat strip was removed — every number it showed was
+          repeated verbatim by a report card directly beneath it. */}
+
+      {/* Cost + Exceptions row */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+        <Card hover={false}>
+          <div className="flex items-center gap-2 mb-4">
+            <span className="p-2 rounded-xl bg-accent-soft text-accent-strong">
+              <Receipt className="w-4 h-4" />
+            </span>
+            <div>
+              <CardLabel>Operating Economics</CardLabel>
+              <CardTitle className="mt-0.5">Cost & Energy</CardTitle>
+            </div>
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            <MiniStat label="Fleet cost" value={kpis ? `$${kpis.fleet_cost.toFixed(2)}` : "—"} />
+            <MiniStat label="Energy cost" value={kpis ? `$${kpis.energy_cost.toFixed(2)}` : "—"} />
+            <MiniStat label="Cost / move" value={kpis ? `$${kpis.cost_per_move.toFixed(3)}` : "—"} />
+          </div>
+          <p className="mt-2.5 text-[10px] font-mono text-ink-faint">
+            Cumulative since scenario start · configured rates live in Simulation → Costs.
+          </p>
+        </Card>
+
+        <Card hover={false}>
+          <div className="flex items-center justify-between mb-4">
+            <div className="flex items-center gap-2">
+              <span className={`p-2 rounded-xl ${exceptionTotal > 0 ? "bg-rose-50 text-rose-600 dark:bg-rose-500/15 dark:text-rose-400" : "bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400"}`}>
+                <AlertTriangle className="w-4 h-4" />
+              </span>
+              <div>
+                <CardLabel>What went wrong · {win.long}</CardLabel>
+                <CardTitle className="mt-0.5">Exceptions</CardTitle>
+              </div>
+            </div>
+            <StatusBadge label={`${exceptionTotal} in window`} tone={exceptionTotal > 0 ? "red" : "green"} />
+          </div>
+          <div className="space-y-1.5">
+            {exceptionRows.map((g) => {
+              const Icon = g.icon;
+              return (
+                <button
+                  key={g.key}
+                  onClick={() => g.last && focusEventTarget(g.last)}
+                  disabled={!g.last}
+                  title={g.last ? "Go to source" : undefined}
+                  className={`w-full flex items-center gap-3 rounded-xl border px-3 py-2 text-left transition-colors ${
+                    g.last
+                      ? "border-line bg-slate-500/10 cursor-pointer hover:border-accent/40 hover:bg-accent-soft/60"
+                      : "border-line/50 bg-transparent cursor-default opacity-60"
+                  }`}
+                >
+                  <span className={`p-1.5 rounded-lg shrink-0 ${
+                    g.count > 0
+                      ? "bg-rose-50 text-rose-600 dark:bg-rose-500/15 dark:text-rose-400"
+                      : "bg-slate-100 text-slate-400 dark:bg-slate-200 dark:text-slate-700"
+                  }`}>
+                    <Icon className="w-3.5 h-3.5" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[11px] font-medium text-ink">{g.label}</span>
+                    <span className="block text-[9px] font-mono text-ink-faint truncate">
+                      {g.last ? `${formatUtc(g.last.timestamp)} · ${g.last.agv_id ? `${g.last.agv_id}: ` : ""}${g.last.message}` : "none in window"}
+                    </span>
+                  </span>
+                  <span className={`font-mono text-sm font-bold shrink-0 ${g.count > 0 ? "text-ink" : "text-ink-faint"}`}>{g.count}</span>
+                </button>
+              );
+            })}
+            <p className="pt-1 text-[10px] font-mono text-ink-faint">
+              From the live event buffer (~{events.length} recent events).
+            </p>
+          </div>
+        </Card>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {REPORTS.map((r) => {
           const Icon = r.icon;
-          const isOpen = open === r.key;
+          const isOpen = open.includes(r.key);
           return (
             <Card key={r.key} className="flex flex-col" hover={false}>
               <div className="flex items-start justify-between gap-3">
@@ -221,7 +420,10 @@ export default function ReportsView() {
                   <Icon className="w-4 h-4" />
                 </span>
                 <button
-                  onClick={() => downloadText(`${r.key}-report.csv`, r.key === "battery" ? batteryCsv : tasksCsv)}
+                  onClick={() => {
+                    const { file, content } = generateCsv(r.key);
+                    downloadText(file, content);
+                  }}
                   className="flex items-center gap-1 text-[10px] font-mono text-ink-faint hover:text-ink transition-colors"
                   title={`Download ${r.label} as CSV`}
                 >
@@ -235,17 +437,16 @@ export default function ReportsView() {
                   <>
                     <MiniStat label="Avg battery" value={`${batteryReport.avgBattery.toFixed(1)}%`} />
                     <MiniStat label="Charging / routing" value={`${batteryReport.charging} / ${batteryReport.routing}`} />
+                    <MiniStat label={`Low (≤${Math.round(lowThreshold)}%)`} value={`${batteryReport.low}`} />
                     {kpis && (
-                      <>
-                        <MiniStat label="Charging sessions" value={`${kpis.charging_sessions}`} />
-                        <MiniStat label="Rescues" value={`${kpis.rescue_count}`} />
-                      </>
+                      <MiniStat label="Charging sessions" value={`${kpis.charging_sessions}`} />
                     )}
                   </>
                 ) : (
                   <>
-                    <MiniStat label="Completion rate" value={`${taskReport.completionRate}%`} />
-                    <MiniStat label="Completed 24h" value={`${taskReport.lastDay}`} />
+                    <MiniStat label="Completion progress" value={`${taskReport.completionRate}%`} />
+                    <MiniStat label={`Completed · ${win.label === "All" ? "run" : win.label}`} value={`${taskReport.completedInWindow}`} />
+                    <MiniStat label="Avg duration · window" value={taskReport.avgMinutes !== null ? `${taskReport.avgMinutes.toFixed(1)}m` : "—"} />
                     {kpis && (
                       <>
                         <MiniStat label="Throughput" value={`${kpis.moves_per_hour.toFixed(1)}/hr`} />
@@ -256,12 +457,13 @@ export default function ReportsView() {
                 )}
               </div>
               <div className="mt-3 pt-3 border-t border-line/60 flex items-center justify-between">
-                <span className="text-[9px] font-mono text-ink-faint uppercase tracking-wide">{nowISO()}</span>
+                <span className="text-[9px] font-mono text-ink-faint uppercase tracking-wide" title="When this report was last generated/exported">{generatedAt}</span>
                 <button
-                  onClick={() => setOpen(isOpen ? null : r.key)}
+                  onClick={() => toggleOpen(r.key)}
+                  aria-expanded={isOpen}
                   className="text-[10px] font-mono text-accent-strong hover:underline"
                 >
-                  {isOpen ? "Close ↑" : "Open →"}
+                  {isOpen ? "Close ↑" : "Open ↓"}
                 </button>
               </div>
             </Card>
@@ -269,24 +471,30 @@ export default function ReportsView() {
         })}
       </div>
 
-      {open && (
-        <Card className="mt-4" hover={false}>
+      {open.map((key) => (
+        <Card key={key} id={`report-detail-${key}`} className="mt-4 scroll-mt-24" hover={false}>
           <div className="flex items-center justify-between mb-4">
-            <CardTitle>{open === "battery" ? "Battery & Charging Report" : "Task Fulfillment Report"}</CardTitle>
-            <button onClick={() => setOpen(null)} className="text-ink-faint hover:text-ink">
+            <CardTitle>{key === "battery" ? "Battery & Charging Report" : "Task Fulfillment Report"}</CardTitle>
+            <button
+              onClick={() => setOpen((prev) => prev.filter((k) => k !== key))}
+              aria-label="Close report"
+              className="text-ink-faint hover:text-ink"
+            >
               <X className="w-4 h-4" />
             </button>
           </div>
-          {open === "battery" ? <BatteryDetail report={batteryReport} /> : <TaskDetail report={taskReport} />}
+          {key === "battery" ? <BatteryDetail report={batteryReport} threshold={lowThreshold} /> : <TaskDetail report={taskReport} winLong={win.long} />}
         </Card>
-      )}
+      ))}
 
       <div className="mt-4 flex items-center justify-between card glass-panel !p-3">
         <div className="flex items-center gap-2 text-xs text-ink-soft">
-          <Printer className="w-3.5 h-3.5 text-ink-faint" />
           Reports are generated from the live simulation.
         </div>
-        <StatusBadge label={`${summary.enRoute} AGVs active`} tone="green" />
+        <StatusBadge
+          label={`${agvsOnly(fleet).filter((a) => a.status === "en_route").length} AGVs active`}
+          tone="green"
+        />
       </div>
     </div>
   );
@@ -301,7 +509,7 @@ function MiniStat({ label, value }: { label: string; value: string }) {
   );
 }
 
-function BatteryDetail({ report }: { report: BatteryReport }) {
+function BatteryDetail({ report, threshold }: { report: BatteryReport; threshold: number }) {
   const busyCount = report.stations.filter((s) => s.busy).length;
   return (
     <div className="space-y-4">
@@ -310,7 +518,7 @@ function BatteryDetail({ report }: { report: BatteryReport }) {
         <MiniStat label="Avg battery" value={`${report.avgBattery.toFixed(1)}%`} />
         <MiniStat label="Charging" value={`${report.charging}`} />
         <MiniStat label="Routing" value={`${report.routing}`} />
-        <MiniStat label="Low (≤20%)" value={`${report.low}`} />
+        <MiniStat label={`Low (≤${Math.round(threshold)}%)`} value={`${report.low}`} />
       </div>
 
       <div>
@@ -320,9 +528,9 @@ function BatteryDetail({ report }: { report: BatteryReport }) {
             <div key={s.id} className={`rounded-xl border px-3 py-2 ${s.busy ? "border-emerald-500/30 bg-emerald-500/10" : "border-line/60 bg-slate-500/10"}`}>
               <div className="flex items-center justify-between text-[10px] font-mono">
                 <span className="text-ink-soft">{s.id}</span>
-                <span className={s.busy ? "text-emerald-400 font-semibold" : "text-ink-faint"}>{s.busy ? "busy" : "free"}</span>
+                <span className={s.busy ? "text-emerald-600 dark:text-emerald-400 font-semibold" : "text-ink-faint"}>{s.busy ? "busy" : "free"}</span>
               </div>
-              {s.routing > 0 && <div className="text-[9px] font-mono text-amber-400 mt-0.5">{s.routing} routing</div>}
+              {s.routing > 0 && <div className="text-[9px] font-mono text-amber-600 dark:text-amber-400 mt-0.5">{s.routing} routing</div>}
             </div>
           ))}
         </div>
@@ -359,21 +567,24 @@ function BatteryDetail({ report }: { report: BatteryReport }) {
   );
 }
 
-function TaskDetail({ report }: { report: TaskReport }) {
+function TaskDetail({ report, winLong }: { report: TaskReport; winLong: string }) {
+  const { kpis } = useStore();
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-7 gap-3">
         <MiniStat label="Total" value={`${report.total}`} />
         <MiniStat label="Pending" value={`${report.pending}`} />
         <MiniStat label="Active" value={`${report.active}`} />
-        <MiniStat label="Completed" value={`${report.completed}`} />
-        <MiniStat label="Completion rate" value={`${report.completionRate}%`} />
-        <MiniStat label="Avg duration" value={report.avgMinutes !== null ? `${report.avgMinutes.toFixed(1)}m` : "—"} />
+        <MiniStat label="Completed (run)" value={`${report.completed}`} />
+        <MiniStat label={`Done · ${winLong}`} value={`${report.completedInWindow}`} />
+        <MiniStat label="p50 latency" value={kpis ? fmtDur(kpis.p50_task_latency_s) : "—"} />
+        <MiniStat label="p95 latency" value={kpis ? fmtDur(kpis.p95_task_latency_s) : "—"} />
       </div>
 
-      <div className="flex items-center gap-6 text-[10px] font-mono text-ink-soft">
-        <span>Completed last hour: <span className="font-semibold text-ink">{report.lastHour}</span></span>
-        <span>Completed last 24h: <span className="font-semibold text-ink">{report.lastDay}</span></span>
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-1 text-[10px] font-mono text-ink-soft">
+        <span>Window: <span className="font-semibold text-ink">{winLong}</span></span>
+        <span>Completed in window: <span className="font-semibold text-ink">{report.completedInWindow}</span></span>
+        <span>Avg duration in window: <span className="font-semibold text-ink">{report.avgMinutes !== null ? `${report.avgMinutes.toFixed(1)}m` : "—"}</span></span>
       </div>
 
       <div className="overflow-x-auto">
@@ -411,5 +622,5 @@ function TaskDetail({ report }: { report: TaskReport }) {
 }
 
 function fmtTs(ts: number): string {
-  return new Date(ts * 1000).toISOString().slice(11, 19);
+  return formatUtc(ts);
 }

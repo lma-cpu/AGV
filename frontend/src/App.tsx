@@ -5,7 +5,9 @@ import { useWebSocket } from "./hooks/useWebSocket";
 import { useStore } from "./stores/useStore";
 import { useAuth } from "./stores/useAuth";
 import { getAuthStatus, getMe } from "./api/auth";
+import { prefersReducedMotion } from "./components/ui/ui";
 import TopNav from "./components/layout/TopNav";
+import Toasts from "./components/ui/Toasts";
 import DashboardView from "./components/dashboard/DashboardView";
 import YardView from "./components/Yard/YardView";
 import AnalyticsView from "./components/Analytics/AnalyticsView";
@@ -29,9 +31,6 @@ const VIEW_COMPONENTS: Record<ViewType, React.ComponentType> = {
   settings: SettingsView,
 };
 
-const REDUCED_MOTION =
-  typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-
 function BootSplash() {
   return (
     <div className="min-h-screen w-full bg-canvas text-ink antialiased flex items-center justify-center">
@@ -51,8 +50,11 @@ function BootSplash() {
 
 function AppShell() {
   useWebSocket();
-  const { view } = useStore();
+  // Selector subscriptions — a bare useStore() here re-rendered the entire
+  // app tree on every 10 Hz broadcast.
+  const view = useStore((s) => s.view);
   const View = VIEW_COMPONENTS[view];
+  const reducedMotion = prefersReducedMotion();
   return (
     <div className="relative min-h-screen w-full bg-canvas text-ink antialiased">
       {/* Ambient edge glows (same as the login page) so the frosted-glass
@@ -72,9 +74,9 @@ function AppShell() {
           <AnimatePresence mode="wait" initial={false}>
             <motion.div
               key={view}
-              initial={REDUCED_MOTION ? { opacity: 0 } : { opacity: 0, y: 10 }}
+              initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={REDUCED_MOTION ? { opacity: 0 } : { opacity: 0, y: -10 }}
+              exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -10 }}
               transition={{ duration: 0.13, ease: "easeOut" }}
             >
               <View />
@@ -83,12 +85,13 @@ function AppShell() {
         </div>
       </main>
       <AIChat />
+      <Toasts />
     </div>
   );
 }
 
 function App() {
-  const { dark } = useStore();
+  const dark = useStore((s) => s.dark);
   const { token, authRequired, booting } = useAuth();
 
   useEffect(() => {
@@ -100,7 +103,12 @@ function App() {
       useAuth.getState().hydrate();
       let required = false;
       try {
-        required = (await getAuthStatus()).required;
+        // Bounded boot probe: without a timeout a hanging backend would
+        // leave the splash screen up forever.
+        required = await Promise.race([
+          getAuthStatus().then((r) => r.required),
+          new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 5000)),
+        ]);
       } catch {
         required = false;
       }

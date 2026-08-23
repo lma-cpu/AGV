@@ -9,7 +9,9 @@
   --color-canvas: #eef4fb;
   --color-ink: #0f172a;
   --color-ink-soft: #5b6b81;
-  --color-ink-faint: #94a3b8;
+  /* #94a3b8 failed WCAG AA on the pale canvas (~2.9:1); slate-500 keeps the
+     "faint" hierarchy while reaching ~4.7:1. */
+  --color-ink-faint: #64748b;
   --color-line: #e6edf7;
 
   --color-accent: #6d6ee8;
@@ -17,8 +19,6 @@
   --color-accent-soft: #eef0fc;
 
   --color-navy: #0f2744;
-  --color-ice: #eaf2fc;
-  --color-ice-strong: #dbe9f8;
 }
 
 /* 2D PortMap palette */
@@ -32,7 +32,6 @@
   --map-node-label: #6b83a0;
   --map-road: #b6c6db;
   --map-route: #8aa2c0;
-  --map-open: #3b82f6;
   --map-explored: #22c55e;
   --map-path-final: #ef4444;
   --map-charge-fill: #f0fdf4;
@@ -61,7 +60,7 @@
   --color-canvas: #0b1024;
   --color-ink: #e6edf7;
   --color-ink-soft: #a6b3c7;
-  --color-ink-faint: #5d6c82;
+  --color-ink-faint: #8593aa;
   --color-line: #1b2a3e;
 
   --color-accent: #6f70e0;
@@ -69,8 +68,6 @@
   --color-accent-soft: #211c47;
 
   --color-navy: #2a2e66;
-  --color-ice: #12233b;
-  --color-ice-strong: #1a3050;
 
   --color-card: #131a34;
 
@@ -114,7 +111,6 @@
   --map-node-label: #7789a8;
   --map-road: #32435d;
   --map-route: #4a5b75;
-  --map-open: #60a5fa;
   --map-explored: #4ade80;
   --map-path-final: #f87171;
   --map-charge-fill: #0d241b;
@@ -248,4 +244,35 @@ body {
 }
 .dark .soft-scroll::-webkit-scrollbar-thumb {
   background: #2c3f58;
+}
+
+/* Loading skeleton shimmer */
+.skeleton {
+  position: relative;
+  overflow: hidden;
+  background: rgb(15 23 42 / 0.06);
+}
+.skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.6), transparent);
+  animation: shimmer 1.6s infinite;
+}
+.dark .skeleton {
+  background: rgb(255 255 255 / 0.06);
+}
+.dark .skeleton::after {
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.07), transparent);
+}
+@keyframes shimmer {
+  100% {
+    transform: translateX(100%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skeleton::after {
+    animation: none;
+  }
 }

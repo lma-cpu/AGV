@@ -5,7 +5,12 @@ import { Send, X, Bot, Trash2, GripVertical, Sparkles } from "lucide-react";
 import { apiReq } from "../../api/request";
 import { GlowButton } from "../ui/ui";
 
-const SUGGESTIONS = ["Fleet status", "Low battery"];
+const SUGGESTIONS = [
+  "Fleet status",
+  "Which AGVs need charging?",
+  "Any congested lanes?",
+  "Charging station occupancy",
+];
 
 const autoGrow = (el: HTMLTextAreaElement) => {
   el.style.height = "auto";
@@ -18,6 +23,7 @@ export default function AIChat() {
   const [loading, setLoading] = useState(false);
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
   const [online, setOnline] = useState<boolean | null>(null);
+  const [clearArmed, setClearArmed] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -86,7 +92,7 @@ export default function AIChat() {
     };
   }, [aiChatOpen, setAiChatOpen]);
 
-  const onDragStart = (e: React.MouseEvent) => {
+  const onDragStart = (e: React.PointerEvent) => {
     const rect = panelRef.current?.getBoundingClientRect();
     const base = pos ?? (rect ? { x: rect.left, y: rect.top } : null);
     if (!base) return;
@@ -101,7 +107,9 @@ export default function AIChat() {
   };
 
   useEffect(() => {
-    const onMove = (e: MouseEvent) => {
+    // Pointer events cover mouse + touch — the mouse-only handlers silently
+    // did nothing on tablets.
+    const onMove = (e: PointerEvent) => {
       const d = dragRef.current;
       if (!d.dragging) return;
       setPos({ x: d.origX + e.clientX - d.startX, y: d.origY + e.clientY - d.startY });
@@ -110,11 +118,13 @@ export default function AIChat() {
       dragRef.current.dragging = false;
       draggingRef.current = false;
     };
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
     return () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
     };
   }, []);
 
@@ -138,15 +148,28 @@ export default function AIChat() {
       const data = await apiReq<{ reply: string }>("/api/ai/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: message + " Be very concise — 1-2 sentences. Plain text only." }),
+        // Send the user's words untouched — gluing prompt instructions onto
+        // the message corrupted logging/analytics of real queries. The
+        // backend system prompt already enforces brevity.
+        body: JSON.stringify({ message }),
       });
       finish(data.reply);
     } catch {
-      finish("Error: could not reach AI assistant. Ensure your local AI provider is running and the endpoint URL is correct.");
+      // Operator-facing copy — no endpoint/provider internals in the UI.
+      finish("The AI assistant is unreachable right now. Check your connection and try again in a moment.");
     }
   };
 
-  const clearChat = () => setAiChatMessages([]);
+  const clearChat = () => {
+    if (aiChatMessages.length === 0) return;
+    if (!clearArmed) {
+      setClearArmed(true);
+      setTimeout(() => setClearArmed(false), 3000);
+      return;
+    }
+    setClearArmed(false);
+    setAiChatMessages([]);
+  };
 
   return (
     <AnimatePresence>
@@ -190,7 +213,7 @@ export default function AIChat() {
             </div>
             <div className="flex items-center gap-0.5 shrink-0">
               <button
-                onMouseDown={onDragStart}
+                onPointerDown={onDragStart}
                 title="Drag to reposition"
                 className="cursor-grab active:cursor-grabbing p-1.5 rounded-lg text-ink-faint hover:bg-slate-100 hover:text-ink transition-colors"
               >
@@ -198,9 +221,14 @@ export default function AIChat() {
               </button>
               <button
                 onClick={clearChat}
-                title="Clear chat"
+                title={clearArmed ? "Click again to confirm" : "Clear chat"}
+                aria-label={clearArmed ? "Click again to confirm clearing chat" : "Clear chat"}
                 disabled={aiChatMessages.length === 0}
-                className="p-1.5 rounded-lg text-ink-faint hover:bg-slate-100 hover:text-ink transition-colors disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-ink-faint"
+                className={`p-1.5 rounded-lg transition-colors disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-ink-faint ${
+                  clearArmed
+                    ? "text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-500/10"
+                    : "text-ink-faint hover:bg-slate-100 hover:text-ink"
+                }`}
               >
                 <Trash2 className="w-4 h-4" />
               </button>

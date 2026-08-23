@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { ArrowRight, CheckCircle2, ClipboardList, MapPin, Plus, Timer, Truck } from "lucide-react";
 import { useStore } from "../../stores/useStore";
-import { Card, CardLabel, CardTitle, PageHeader, StatusBadge, GlowButton } from "../ui/ui";
+import { Card, CardLabel, CardTitle, PageHeader, StatusBadge, GlowButton, Stat } from "../ui/ui";
 import type { Task, TasksData } from "../../types";
 import { agvsOnly } from "../../helpers/fleet";
 import { apiReq } from "../../api/request";
@@ -26,12 +26,8 @@ function timeAgo(ts: number, now: number): string {
   return `${Math.floor(s / 3600)}h ago`;
 }
 
-function formatTime(ts: number): string {
-  return new Date(ts * 1000).toISOString().slice(11, 19);
-}
-
 export default function TasksView() {
-  const { tasks, setTasks, graph, fleet, simTime } = useStore();
+  const { tasks, setTasks, graph, fleet, simTime, pushToast } = useStore();
 
   const [pickup, setPickup] = useState("");
   const [dropoff, setDropoff] = useState("");
@@ -89,25 +85,31 @@ export default function TasksView() {
     }
     setCreating(true);
     try {
+      // Create and (optional) assign are separate steps with separate error
+      // handling — conflating them claimed a created task never existed.
       const created = await apiReq<Task>("/api/tasks", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ pickup_node: pickup, dropoff_node: dropoff, priority }),
       });
-      if (formAgvId) {
-        await apiReq(`/api/tasks/${created.id}/assign`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ agv_id: formAgvId }),
-        });
-      }
       setPickup("");
       setDropoff("");
       setPriority("normal");
-      setFormAgvId("");
       await refreshTasks();
-    } catch {
-      setFormError("Could not create task — is the backend running?");
+      if (formAgvId) {
+        try {
+          await apiReq(`/api/tasks/${created.id}/assign`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ agv_id: formAgvId }),
+          });
+          setFormAgvId("");
+        } catch {
+          setFormError(`Task ${created.id} was created, but assignment failed — no valid path or AGV unavailable.`);
+        }
+      }
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "Could not create task — is the backend running?");
     } finally {
       setCreating(false);
     }
@@ -126,7 +128,7 @@ export default function TasksView() {
       setAssignAgv("");
       await refreshTasks();
     } catch {
-      setFormError("Assignment failed — no valid path or AGV unavailable.");
+      pushToast("Assignment failed — no valid path or AGV unavailable.", "error");
     }
   };
 
@@ -136,15 +138,14 @@ export default function TasksView() {
         eyebrow="Task Dispatch"
         title="Tasks"
         subtitle="Create transport jobs, assign AGVs and track completion"
-        right={<StatusBadge label={`${assignableAgvs.length} AGVs available`} tone={assignableAgvs.length > 0 ? "green" : "neutral"} />}
       />
 
       {/* KPI strip */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
-        <Kpi icon={<ClipboardList className="w-4 h-4" />} label="Pending" value={tasks.pending.length} tone="accent" />
-        <Kpi icon={<Truck className="w-4 h-4" />} label="Active" value={tasks.active.length} tone="blue" />
-        <Kpi icon={<CheckCircle2 className="w-4 h-4" />} label="Completed" value={tasks.completed.length} tone="green" />
-        <Kpi icon={<Timer className="w-4 h-4" />} label="AGVs Idle" value={assignableAgvs.length} tone="neutral" />
+        <Stat label="Pending" value={tasks.pending.length} tone="accent" icon={<ClipboardList className="w-4 h-4" />} />
+        <Stat label="Active" value={tasks.active.length} tone="blue" icon={<Truck className="w-4 h-4" />} />
+        <Stat label="Completed" value={tasks.completed.length} tone="green" icon={<CheckCircle2 className="w-4 h-4" />} />
+        <Stat label="AGVs Idle" value={assignableAgvs.length} icon={<Timer className="w-4 h-4" />} />
       </div>
 
       <div className="grid grid-cols-2 xl:grid-cols-12 gap-4">
@@ -295,26 +296,6 @@ export default function TasksView() {
   );
 }
 
-function Kpi({ icon, label, value, tone }: { icon: React.ReactNode; label: string; value: number; tone: string }) {
-  const tones: Record<string, string> = {
-    accent: "bg-accent/15 text-accent-strong",
-    blue: "bg-blue-500/15 text-blue-400",
-    green: "bg-emerald-500/15 text-emerald-400",
-    neutral: "bg-slate-500/15 text-slate-400",
-  };
-  return (
-    <Card>
-      <div className="flex items-center gap-3">
-        <span className={`p-2 rounded-xl ${tones[tone]}`}>{icon}</span>
-        <div>
-          <CardLabel>{label}</CardLabel>
-          <CardTitle className="mt-0.5">{value}</CardTitle>
-        </div>
-      </div>
-    </Card>
-  );
-}
-
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <label className="block">
@@ -372,8 +353,10 @@ function PendingRow({
               className="flex-1 text-xs font-mono bg-slate-500/10 border border-line/60 rounded-lg px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-accent/30 text-ink"
             >
               {agvs.length === 0 && <option value="" className="bg-navy text-ink">No AGVs idle</option>}
-              {agvs.map((a) => (
-                <option key={a.id} value={a.id} className="bg-navy text-ink">{a.id} · {a.battery.toFixed(0)}%</option>
+              {agvs.map((a, i) => (
+                <option key={a.id} value={a.id} className="bg-navy text-ink">
+                  {a.id} · {a.battery.toFixed(0)}%{!selectedAgv && i === 0 ? " (default)" : ""}
+                </option>
               ))}
             </select>
             <GlowButton
@@ -407,7 +390,7 @@ function TaskRow({ task, agv, now }: { task: Task; agv?: { id: string; status: s
   return (
     <div className="rounded-2xl border border-line/60 bg-slate-500/10 p-3">
       <div className="flex items-center gap-2">
-        <span className="text-[10px] font-mono text-blue-400 font-semibold">{task.id}</span>
+        <span className="text-[10px] font-mono text-blue-600 dark:text-blue-400 font-semibold">{task.id}</span>
         <StatusBadge label={task.priority} tone={PRIORITY_TONES[task.priority] || "neutral"} />
         <span className="ml-auto text-[9px] font-mono text-ink-faint">{timeAgo(task.created_at, now)}</span>
       </div>
@@ -430,14 +413,14 @@ function CompletedRow({ task, now }: { task: Task; now: number }) {
   return (
     <div className="rounded-2xl border border-emerald-500/20 bg-emerald-500/10 p-3">
       <div className="flex items-center gap-2">
-        <span className="text-[10px] font-mono text-emerald-400 font-semibold">{task.id}</span>
+        <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400 font-semibold">{task.id}</span>
         {task.assigned_agv && <span className="text-[10px] font-mono text-ink-soft">{task.assigned_agv}</span>}
         <span className="ml-auto text-[9px] font-mono text-ink-faint">
-          {task.completed_at ? `${formatTime(task.completed_at)} · ${timeAgo(task.completed_at, now)}` : "—"}
+          {task.completed_at ? timeAgo(task.completed_at, now) : "—"}
         </span>
       </div>
       <div className="mt-1.5 flex items-center gap-1.5">
-        <MapPin className="w-3 h-3 text-emerald-400 shrink-0" />
+        <MapPin className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
         <Route t={task} />
       </div>
     </div>

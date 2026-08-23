@@ -119,7 +119,12 @@ export default function HeroScene() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
-      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
+      if (
+        el &&
+        (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable)
+      ) return;
+      // Never hijack browser/OS shortcuts (Cmd+R etc.) — only bare keys.
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
       switch (e.key.toLowerCase()) {
         case "l":
           setLabelsVisible((v) => !v);
@@ -137,7 +142,10 @@ export default function HeroScene() {
           setTourActive(sceneRef.current?.toggleTour() ?? false);
           break;
         case "escape":
+          // Escape exits every camera mode, consistently.
           setFollowActive(false);
+          setTourActive(false);
+          sceneRef.current?.stopTour();
           break;
       }
     };

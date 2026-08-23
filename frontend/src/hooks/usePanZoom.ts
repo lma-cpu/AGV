@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 interface View {
   zoom: number;
@@ -86,14 +86,20 @@ export function usePanZoom(options: UsePanZoomOptions = {}) {
     setView({ zoom: 1, pan: { x: 0, y: 0 } });
   }, []);
 
-  const onWheel = useCallback(
-    (e: React.WheelEvent<SVGSVGElement>) => {
+  // Wheel zoom must be a native non-passive listener: React attaches wheel
+  // handlers as passive at the root, so e.preventDefault() in an onWheel prop
+  // is silently ignored and the page scrolls while zooming.
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const handler = (e: WheelEvent) => {
       e.preventDefault();
       const factor = e.deltaY > 0 ? 1 / (1 + wheelStep) : 1 + wheelStep;
       zoomAt(factor, e.clientX, e.clientY);
-    },
-    [wheelStep, zoomAt]
-  );
+    };
+    svg.addEventListener("wheel", handler, { passive: false });
+    return () => svg.removeEventListener("wheel", handler);
+  }, [wheelStep, zoomAt]);
 
   const onPointerDown = useCallback((e: React.PointerEvent<SVGSVGElement>) => {
     if (e.button !== 0) return;
@@ -147,7 +153,6 @@ export function usePanZoom(options: UsePanZoomOptions = {}) {
     zoomIn,
     zoomOut,
     fit,
-    onWheel,
     onPointerDown,
     onPointerMove,
     onPointerUp,

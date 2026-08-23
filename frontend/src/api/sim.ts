@@ -1,8 +1,24 @@
 import { apiReq } from "./request";
-import type { LiveKpis, ScenarioSpec, SimState } from "../types";
+import type { AGV, GraphData, LiveKpis, LogEvent, ScenarioSpec, SimState, TasksData } from "../types";
 
 export function getSimState(): Promise<SimState> {
   return apiReq<SimState>("/api/sim/state");
+}
+
+export function getGraph(): Promise<GraphData> {
+  return apiReq<GraphData>("/api/graph");
+}
+
+export function getFleet(): Promise<{ agvs: AGV[] }> {
+  return apiReq<{ agvs: AGV[] }>("/api/fleet");
+}
+
+export function getEvents(limit = 50): Promise<{ events: LogEvent[] }> {
+  return apiReq<{ events: LogEvent[] }>(`/api/events?limit=${limit}`);
+}
+
+export function getTasks(): Promise<TasksData> {
+  return apiReq<TasksData>("/api/tasks");
 }
 
 export function getSimKpis(): Promise<LiveKpis> {

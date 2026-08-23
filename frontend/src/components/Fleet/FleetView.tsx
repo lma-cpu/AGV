@@ -1,7 +1,7 @@
 import { useStore } from "../../stores/useStore";
 import { useState } from "react";
 import { BatteryCharging, Zap, RefreshCw, X, ChevronRight } from "lucide-react";
-import { isChargingOrRouting } from "../../helpers/battery";
+import { isChargingOrRouting, batteryColor } from "../../helpers/battery";
 import { Card, CardTitle, PageHeader, StatusBadge, ProgressBar, GlowButton } from "../ui/ui";
 import { agvsOnly, cranesOnly } from "../../helpers/fleet";
 import { apiReq } from "../../api/request";
@@ -12,56 +12,63 @@ interface ReplanResult {
 }
 
 export default function FleetView() {
-  const { fleet, selectAgv, searchQuery } = useStore();
-  const [detailAgv, setDetailAgv] = useState<string | null>(null);
-  const [route, setRoute] = useState<string[]>([]);
-  const [actionMsg, setActionMsg] = useState("");
+  // Detail selection lives in the store (not local state) so click-throughs
+  // from alerts/notifications/map arrive here with the panel already open.
+  const { fleet, selectAgv, selectedAgvId: detailAgv, searchQuery, pushToast } = useStore();
+  const [busy, setBusy] = useState<"replan" | "charge" | null>(null);
 
   const agvFleet = agvsOnly(fleet);
   const cranes = cranesOnly(fleet);
   const agvMoving = agvFleet.filter((a) => a.status === "en_route").length;
 
+  // Derived live route — a snapshot taken at click time goes stale the moment
+  // the AGV replans or advances.
+  const route =
+    detailAgv ? fleet.find((a) => a.id === detailAgv)?.path ?? [] : [];
+
   const handleSelect = (id: string) => {
-    selectAgv(id);
-    setDetailAgv(prev => prev === id ? null : id);
-    const agv = fleet.find(a => a.id === id);
-    if (agv?.path?.length) setRoute(agv.path);
-    else setRoute([]);
-    setActionMsg("");
+    selectAgv(detailAgv === id ? null : id);
   };
 
   const handleReplan = async (id: string) => {
+    setBusy("replan");
     try {
       const data = await apiReq<ReplanResult>(`/api/agv/${id}/replan`, { method: "POST" });
-      setActionMsg(data.path ? `Replanned — ${data.path.length - 1} hops` : `Error: ${data.error || "replan failed"}`);
-      if (data.path) setRoute(data.path);
+      if (data.path) pushToast(`${id} replanned — ${data.path.length - 1} hops`, "success");
+      else pushToast(data.error || `${id} replan failed`, "error");
     } catch (err) {
-      setActionMsg(err instanceof Error ? err.message : "replan failed");
+      pushToast(err instanceof Error ? err.message : `${id} replan failed`, "error");
+    } finally {
+      setBusy(null);
     }
   };
 
   const handleCharge = async (id: string) => {
+    setBusy("charge");
     try {
       const data = await apiReq<ReplanResult>(`/api/agv/${id}/replan`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ force_charge: true }),
       });
-      setActionMsg(data.path ? "Routing to charger" : `Error: ${data.error || "charge reroute failed"}`);
-      if (data.path) setRoute(data.path);
+      if (data.path) pushToast(`${id} routing to charger`, "success");
+      else pushToast(data.error || `${id} charge reroute failed`, "error");
     } catch (err) {
-      setActionMsg(err instanceof Error ? err.message : "charge reroute failed");
+      pushToast(err instanceof Error ? err.message : `${id} charge reroute failed`, "error");
+    } finally {
+      setBusy(null);
     }
   };
 
+  // Search covers AGVs only — cranes have their own strip above.
   const filtered = searchQuery
-    ? fleet.filter(a =>
+    ? agvFleet.filter(a =>
         a.id.toLowerCase().includes(searchQuery.toLowerCase()) ||
         a.current_node.toLowerCase().includes(searchQuery.toLowerCase()) ||
         a.status.toLowerCase().includes(searchQuery.toLowerCase()) ||
         (a.destination || "").toLowerCase().includes(searchQuery.toLowerCase())
       )
-    : fleet;
+    : agvFleet;
 
   const selected = fleet.find(a => a.id === detailAgv);
 
@@ -124,10 +131,18 @@ export default function FleetView() {
                 ) : filtered.map((agv) => (
                   <tr
                     key={agv.id}
-                    className={`border-b border-line hover:bg-slate-50/60 cursor-pointer transition-colors ${
+                    tabIndex={0}
+                    aria-selected={detailAgv === agv.id}
+                    className={`border-b border-line hover:bg-slate-50/60 cursor-pointer transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/50 ${
                       detailAgv === agv.id ? "bg-slate-50/70" : ""
                     }`}
                     onClick={() => handleSelect(agv.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        handleSelect(agv.id);
+                      }
+                    }}
                   >
                     <td className="px-4 py-3 font-mono text-xs text-ink font-medium">{agv.id}</td>
                     <td className="px-4 py-3">
@@ -138,9 +153,8 @@ export default function FleetView() {
                         {isChargingOrRouting(agv) && (
                           <BatteryCharging className="w-3.5 h-3.5 text-amber-500 animate-pulse shrink-0" />
                         )}
-                        <ProgressBar value={agv.battery} className="!h-1.5" barClassName=""
-                          />
-                        <span className="font-mono text-[11px] text-ink-soft whitespace-nowrap">{agv.battery.toFixed(0)}%</span>
+                        <ProgressBar value={agv.battery} className="!h-1.5" barClassName="" barColor={batteryColor(agv.battery)} />
+                        <span className="font-mono text-[11px] whitespace-nowrap" style={{ color: batteryColor(agv.battery) }}>{agv.battery.toFixed(0)}%</span>
                       </div>
                     </td>
                     <td className="px-4 py-3 font-mono text-[11px] text-ink-soft">{agv.current_node}</td>
@@ -172,7 +186,7 @@ export default function FleetView() {
                   <div className="mt-0.5"><StatusBadge label={selected.status} tone={statusTone(selected.status)} /></div>
                 </div>
               </div>
-              <button onClick={() => { setDetailAgv(null); selectAgv(null); }} className="text-ink-faint hover:text-ink">
+              <button onClick={() => selectAgv(null)} aria-label="Close details" className="text-ink-faint hover:text-ink">
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -190,8 +204,7 @@ export default function FleetView() {
                       : `Routing to ${selected.charging_station_destination || "charger"}`}
                   </div>
                 )}
-                <ProgressBar value={selected.battery} className="mt-2 !h-1.5" barClassName=""
-                  />
+                <ProgressBar value={selected.battery} className="mt-2 !h-1.5" barClassName="" barColor={batteryColor(selected.battery)} />
               </div>
               <div className="rounded-2xl bg-slate-50/70 border border-line p-3">
                 <div className="text-[9px] font-mono text-ink-faint">SPEED</div>
@@ -225,17 +238,22 @@ export default function FleetView() {
 
             {/* Actions */}
             <div className="space-y-2">
-              <GlowButton onClick={() => handleReplan(selected.id)}
-                className="w-full py-2 text-xs font-mono">
-                <RefreshCw className="w-3 h-3" /> Replan Route
+              <GlowButton
+                onClick={() => handleReplan(selected.id)}
+                disabled={busy !== null}
+                className="w-full py-2 text-xs font-mono disabled:opacity-60"
+              >
+                <RefreshCw className={`w-3 h-3 ${busy === "replan" ? "animate-spin" : ""}`} />
+                {busy === "replan" ? "Replanning…" : "Replan Route"}
               </GlowButton>
-              <button onClick={() => handleCharge(selected.id)}
-                className="w-full flex items-center justify-center gap-1.5 text-xs font-mono bg-accent-soft text-accent-strong py-2 rounded-xl hover:bg-accent/20 transition-all">
-                <Zap className="w-3 h-3" /> Send to Charge
+              <button
+                onClick={() => handleCharge(selected.id)}
+                disabled={busy !== null}
+                className="w-full flex items-center justify-center gap-1.5 text-xs font-mono bg-accent-soft text-accent-strong py-2 rounded-xl hover:bg-accent/20 transition-all disabled:opacity-60"
+              >
+                <Zap className={`w-3 h-3 ${busy === "charge" ? "animate-pulse" : ""}`} />
+                {busy === "charge" ? "Routing…" : "Send to Charge"}
               </button>
-              {actionMsg && (
-                <div className="text-[10px] font-mono text-ink-soft text-center pt-1">{actionMsg}</div>
-              )}
             </div>
           </Card>
         ) : (

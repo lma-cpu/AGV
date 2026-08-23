@@ -46,6 +46,7 @@ export default function LoginView() {
   const [phase, setPhase] = useState<BootPhase>("idle");
   const [session, setSession] = useState<PendingSession | null>(null);
   const [btnGlow, setBtnGlow] = useState({ x: 0, y: 0, on: false });
+  const [terminalGlow, setTerminalGlow] = useState({ x: 0, y: 0, on: false });
   const [open, setOpen] = useState(false);
 
   const rx = useSpring(0, { stiffness: 140, damping: 18 });
@@ -145,11 +146,20 @@ export default function LoginView() {
         <button
           type="button"
           onClick={() => setOpen(true)}
+          onMouseMove={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            setTerminalGlow({ x: e.clientX - r.left, y: e.clientY - r.top, on: true });
+          }}
+          onMouseLeave={() => setTerminalGlow((v) => ({ ...v, on: false }))}
           className="group relative inline-flex items-center gap-2 overflow-hidden rounded-full border border-indigo-500/40 bg-indigo-500/10 px-4 py-2 text-[10px] font-semibold tracking-[0.18em] text-indigo-600 dark:text-indigo-200 backdrop-blur transition-all duration-300 hover:scale-[1.03] hover:border-indigo-400/60 hover:bg-indigo-500/20 hover:text-indigo-800 dark:hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/60 shadow-[0_0_24px_-6px_rgba(99,102,241,0.6)]"
         >
           <span
             aria-hidden
-            className="absolute inset-0 opacity-0 transition-opacity duration-300 group-hover:opacity-100 bg-[radial-gradient(120px_circle_at_var(--gx,50%)_var(--gy,50%),rgba(255,255,255,0.18),transparent_60%)]"
+            className="absolute inset-0 transition-opacity duration-300"
+            style={{
+              opacity: terminalGlow.on ? 1 : 0,
+              background: `radial-gradient(120px circle at ${terminalGlow.x}px ${terminalGlow.y}px, rgba(255,255,255,0.18), transparent 60%)`,
+            }}
           />
           <span className="relative flex h-1.5 w-1.5">
             <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-indigo-300 opacity-75" />

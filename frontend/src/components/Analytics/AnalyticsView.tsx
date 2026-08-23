@@ -1,29 +1,29 @@
 import { useMemo } from "react";
 import { Activity, BarChart3, Boxes, Clock, Network, Truck, Zap } from "lucide-react";
 import { useStore } from "../../stores/useStore";
-import { Card, CardLabel, CardTitle, PageHeader, StatusBadge, ProgressBar } from "../ui/ui";
-import { Donut, Gauge, AreaChart, Bars } from "../dashboard/charts";
+import { Card, CardLabel, CardTitle, PageHeader, StatusBadge, ProgressBar, Stat } from "../ui/ui";
+import { Donut, AreaChart, Bars } from "../dashboard/charts";
 import { isChargingOrRouting } from "../../helpers/battery";
-import { activeCount, agvsOnly, cranesOnly, fleetActive } from "../../helpers/fleet";
+import { activeCount, agvsOnly, cranesOnly } from "../../helpers/fleet";
 
 export default function AnalyticsView() {
-  const { fleet, graph, tasks, events } = useStore();
+  const { fleet, graph, tasks, events, simTime } = useStore();
   const agvFleet = agvsOnly(fleet);
   const agvCount = agvFleet.length;
   const craneCount = cranesOnly(fleet).length;
 
   const statusSplit = useMemo(() => {
-    const agvFleet = agvsOnly(fleet);
     const enRoute = activeCount(agvFleet);
     const charging = agvFleet.filter((a) => isChargingOrRouting(a) || a.is_charging).length;
     const idle = agvFleet.filter((a) => a.status === "idle").length;
     const maintenance = agvFleet.filter((a) => a.status === "maintenance").length;
     const disabled = agvFleet.filter((a) => a.status === "disabled").length;
     return { enRoute, charging, idle, maintenance, disabled };
-  }, [fleet]);
+  }, [agvFleet]);
 
   const avgBattery = agvCount ? agvFleet.reduce((s, a) => s + a.battery, 0) / agvCount : 0;
-  const avgSpeed = fleetActive(agvFleet) && agvCount ? agvFleet.reduce((s, a) => s + a.speed, 0) / agvCount : 0;
+  // Show the real value even at rest — hiding it reads as a glitch.
+  const avgSpeed = agvCount ? agvFleet.reduce((s, a) => s + a.speed, 0) / agvCount : 0;
 
   const laneLoad = useMemo(() => {
     const buckets = { main: 0, secondary: 0, quay: 0 };
@@ -38,6 +38,10 @@ export default function AnalyticsView() {
     }
     return buckets;
   }, [graph]);
+
+  // Bars are relative to the busiest corridor — the old fixed /10 and /3
+  // denominators were invented constants unrelated to network size.
+  const laneMax = Math.max(laneLoad.main, laneLoad.secondary, laneLoad.quay, 1);
 
   const zoneLoad = useMemo(() => {
     const zones = new Map<string, number>();
@@ -57,7 +61,9 @@ export default function AnalyticsView() {
   }, [fleet]);
 
   const throughput = useMemo(() => {
-    const now = Date.now() / 1000;
+    // Event timestamps are simulation seconds — compare against the sim clock.
+    // (Wall-clock Date.now() breaks after a scenario reconfigure resets t=0.)
+    const now = simTime > 0 ? simTime : events.length ? events[events.length - 1].timestamp : 0;
     const lastHour = events.filter((e) => now - e.timestamp < 3600);
     const steps = [0, 0, 0, 0, 0, 0, 0, 0];
     for (const e of lastHour) {
@@ -65,7 +71,7 @@ export default function AnalyticsView() {
       steps[i] += 1;
     }
     return steps;
-  }, [events]);
+  }, [events, simTime]);
 
   const taskHealth = useMemo(() => {
     const total = tasks.completed.length + tasks.active.length + tasks.pending.length;
@@ -79,8 +85,6 @@ export default function AnalyticsView() {
     ? Math.min(100, Math.round(((agvCount + tasks.pending.length + tasks.active.length) / Math.max(graph.nodes.length, 1)) * 100))
     : 0;
 
-  const active = fleetActive(agvFleet);
-
   return (
     <div className="w-[min(1240px,100%-2rem)] mx-auto pb-8">
       <PageHeader
@@ -90,49 +94,17 @@ export default function AnalyticsView() {
         right={
           <div className="flex items-center gap-2">
             <StatusBadge label={`${agvCount} AGVs · ${craneCount} cranes`} tone="blue" />
-            <StatusBadge label="24h window" tone="neutral" />
+            <StatusBadge label="live · last 1h" tone="neutral" />
           </div>
         }
       />
 
       {/* KPI row */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
-        <Card>
-          <div className="flex items-center gap-3">
-            <span className="p-2 rounded-xl bg-accent-soft text-accent-strong"><Truck className="w-4 h-4" /></span>
-            <div>
-              <CardLabel>Avg Speed</CardLabel>
-              <CardTitle className="mt-0.5">{active ? `${avgSpeed.toFixed(1)}` : "—"} <span className="text-xs font-mono text-ink-faint">m/s</span></CardTitle>
-            </div>
-          </div>
-        </Card>
-        <Card>
-          <div className="flex items-center gap-3">
-            <span className="p-2 rounded-xl bg-emerald-50 text-emerald-600"><Zap className="w-4 h-4" /></span>
-            <div>
-              <CardLabel>Avg Battery</CardLabel>
-              <CardTitle className="mt-0.5">{avgBattery.toFixed(0)}%</CardTitle>
-            </div>
-          </div>
-        </Card>
-        <Card>
-          <div className="flex items-center gap-3">
-            <span className="p-2 rounded-xl bg-blue-50 text-blue-600"><Activity className="w-4 h-4" /></span>
-            <div>
-              <CardLabel>Active Routes</CardLabel>
-              <CardTitle className="mt-0.5">{statusSplit.enRoute}</CardTitle>
-            </div>
-          </div>
-        </Card>
-        <Card>
-          <div className="flex items-center gap-3">
-            <span className="p-2 rounded-xl bg-amber-50 text-amber-600"><Clock className="w-4 h-4" /></span>
-            <div>
-              <CardLabel>Task Completion</CardLabel>
-              <CardTitle className="mt-0.5">{taskHealth}%</CardTitle>
-            </div>
-          </div>
-        </Card>
+        <Stat label="Avg Speed" value={<>{avgSpeed.toFixed(1)} <span className="text-xs font-mono text-ink-faint">m/s</span></>} tone="accent" icon={<Truck className="w-4 h-4" />} />
+        <Stat label="Avg Battery" value={`${avgBattery.toFixed(0)}%`} tone="green" icon={<Zap className="w-4 h-4" />} />
+        <Stat label="Active Routes" value={statusSplit.enRoute} tone="blue" icon={<Activity className="w-4 h-4" />} />
+        <Stat label="Completion progress" value={`${taskHealth}%`} tone="amber" icon={<Clock className="w-4 h-4" />} />
       </div>
 
       {/* Charts grid */}
@@ -183,30 +155,29 @@ export default function AnalyticsView() {
           <div className="mt-4 space-y-3">
             <div>
               <div className="flex justify-between text-[10px] font-mono"><span className="text-ink-soft">Main road</span><span className="text-ink">{laneLoad.main}</span></div>
-              <ProgressBar value={Math.min((laneLoad.main / 10) * 100, 100)} className="mt-1" barClassName="bg-amber-400" />
+              <ProgressBar value={(laneLoad.main / laneMax) * 100} className="mt-1" barClassName="bg-amber-400" />
             </div>
             <div>
               <div className="flex justify-between text-[10px] font-mono"><span className="text-ink-soft">Secondary road</span><span className="text-ink">{laneLoad.secondary}</span></div>
-              <ProgressBar value={Math.min((laneLoad.secondary / 10) * 100, 100)} className="mt-1" barClassName="bg-accent" />
+              <ProgressBar value={(laneLoad.secondary / laneMax) * 100} className="mt-1" barClassName="bg-accent" />
             </div>
             <div>
               <div className="flex justify-between text-[10px] font-mono"><span className="text-ink-soft">Quay</span><span className="text-ink">{laneLoad.quay}</span></div>
-              <ProgressBar value={Math.min((laneLoad.quay / 3) * 100, 100)} className="mt-1" barClassName="bg-emerald-500" />
+              <ProgressBar value={(laneLoad.quay / laneMax) * 100} className="mt-1" barClassName="bg-emerald-500" />
             </div>
           </div>
         </Card>
 
         <Card className="xl:col-span-3 col-span-2">
           <CardLabel>Zones</CardLabel>
-          <CardTitle className="mt-1">Network Nodes</CardTitle>
-          <div className="mt-3 flex items-center justify-center">
-            <Gauge value={graph.nodes.length ? Math.round((graph.nodes.filter((n) => n.zone !== "main_road" && n.zone !== "secondary_road").length / graph.nodes.length) * 100) : 0} size={110} label="facility" />
-          </div>
-          <div className="mt-2 max-h-24 overflow-y-auto soft-scroll space-y-1">
+          <CardTitle className="mt-1">{graph.nodes.length} nodes</CardTitle>
+          {/* The old "% facility" gauge measured nothing actionable — the
+              per-zone composition itself is the useful view. */}
+          <div className="mt-4 space-y-1.5 max-h-44 overflow-y-auto soft-scroll pr-1">
             {[...zoneLoad.entries()].sort((a, b) => b[1] - a[1]).map(([z, n]) => (
-              <div key={z} className="flex justify-between text-[10px] font-mono text-ink-soft">
-                <span className="capitalize">{z.replace("_", " ")}</span>
-                <span className="text-ink">{n}</span>
+              <div key={z} className="flex items-center gap-2 text-[10px] font-mono text-ink-soft">
+                <span className="capitalize flex-1 truncate">{z.replace("_", " ")}</span>
+                <span className="font-semibold text-ink">{n}</span>
               </div>
             ))}
           </div>

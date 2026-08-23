@@ -23,7 +23,9 @@ export function Donut({
 }) {
   const r = (size - stroke) / 2;
   const c = 2 * Math.PI * r;
-  const pct = Math.max(0, Math.min(100, value));
+  // Guard NaN/negative inputs — NaN would poison strokeDashoffset.
+  const safe = Number.isFinite(value) ? value : 0;
+  const pct = Math.max(0, Math.min(100, safe));
   return (
     <div className="relative inline-flex items-center justify-center" style={{ width: size, height: size }}>
       <svg width={size} height={size} className="-rotate-90">
@@ -115,11 +117,20 @@ export function AreaChart({
   const id = useId().replace(/:/g, "");
   const w = 100;
   const pad = 3;
-  const max = Math.max(...data, 1);
-  const min = Math.min(...data, 0);
+  // Empty (or non-finite) data would produce NaN paths — render a flat track.
+  const clean = data.filter((v) => Number.isFinite(v));
+  if (clean.length === 0) {
+    return (
+      <svg viewBox={`0 0 ${w} ${height}`} preserveAspectRatio="none" className="w-full" style={{ height }}>
+        <rect x="0" y={height - 2} width={w} height="2" rx="1" fill="var(--chart-track)" />
+      </svg>
+    );
+  }
+  const max = Math.max(...clean, 1);
+  const min = Math.min(...clean, 0);
   const range = max - min || 1;
-  const pts = data.map((v, i) => {
-    const x = pad + (i / Math.max(data.length - 1, 1)) * (w - pad * 2);
+  const pts = clean.map((v, i) => {
+    const x = pad + (i / Math.max(clean.length - 1, 1)) * (w - pad * 2);
     const y = height - pad - ((v - min) / range) * (height - pad * 2);
     return [x, y] as const;
   });
@@ -163,7 +174,8 @@ export function Bars({ data, height = 96 }: { data: { label: string; value: numb
             <motion.div
               className="absolute bottom-0 left-0 right-0 rounded-t-md bg-accent"
               initial={{ height: 0 }}
-              animate={{ height: `${Math.max((d.value / max) * 100, 4)}%` }}
+              // Zero stays zero — a minimum-height stub reads as a nonzero value.
+              animate={{ height: d.value > 0 ? `${Math.max((d.value / max) * 100, 4)}%` : "0%" }}
               transition={{ type: "spring", stiffness: 80, damping: 16 }}
             />
           </div>

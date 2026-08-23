@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useStore } from "../stores/useStore";
 import { useAuth } from "../stores/useAuth";
+import { getEvents, getFleet, getGraph, getSimState, getTasks } from "../api/sim";
 import type { LiveKpis, ScenarioSpec } from "../types";
 
 export function useWebSocket() {
@@ -8,18 +9,13 @@ export function useWebSocket() {
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const notifiedIdsRef = useRef<Set<string>>(new Set());
   const lastSpecRef = useRef<string>("");
-  const {
-    setGraph,
-    setFleet,
-    setEvents,
-    setTasks,
-    setKpis,
-    setSimTime,
-    setActiveSpec,
-    addNotification,
-  } = useStore();
 
   useEffect(() => {
+    const {
+      setGraph, setFleet, setEvents, setTasks, setKpis,
+      setSimTime, setSimSpeed, setEngineVersion, setActiveSpec, addNotification,
+    } = useStore.getState();
+
     const applySpec = (spec: ScenarioSpec | null | undefined) => {
       const key = JSON.stringify(spec ?? null);
       if (key !== lastSpecRef.current) {
@@ -28,53 +24,27 @@ export function useWebSocket() {
       }
     };
 
-    const apiBase = typeof window !== "undefined" && (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1")
-      ? "http://127.0.0.1:8000"
-      : "";
-    const wsBase = typeof window !== "undefined" && (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1")
-      ? "127.0.0.1:8000"
-      : window.location.host;
-
+    // Same origin in both dev (vite proxies /api + /ws) and production.
     const loadInitialState = async () => {
-      const authToken = useAuth.getState().token;
-      const authHeaders: Record<string, string> = authToken ? { Authorization: `Bearer ${authToken}` } : {};
       try {
-        const [graphRes, fleetRes, eventsRes, tasksRes, simRes] = await Promise.all([
-          fetch(`${apiBase}/api/graph`, { headers: authHeaders }),
-          fetch(`${apiBase}/api/fleet`, { headers: authHeaders }),
-          fetch(`${apiBase}/api/events?limit=50`, { headers: authHeaders }),
-          fetch(`${apiBase}/api/tasks`, { headers: authHeaders }),
-          fetch(`${apiBase}/api/sim/state`, { headers: authHeaders }),
+        const [graphData, fleetData, eventsData, tasksData, simData] = await Promise.all([
+          getGraph(),
+          getFleet(),
+          getEvents(50),
+          getTasks(),
+          getSimState(),
         ]);
-
-        if (graphRes.ok) {
-          const graphData = await graphRes.json();
-          setGraph(graphData);
-        }
-
-        if (fleetRes.ok) {
-          const fleetData = await fleetRes.json();
-          setFleet(fleetData.agvs || []);
-        }
-
-        if (eventsRes.ok) {
-          const eventsData = await eventsRes.json();
-          setEvents(eventsData.events || []);
-        }
-
-        if (tasksRes.ok) {
-          const tasksData = await tasksRes.json();
-          setTasks(tasksData);
-        }
-
-        if (simRes.ok) {
-          const simData = await simRes.json();
-          if (simData.kpis) setKpis(simData.kpis);
-          if (typeof simData.sim_time === "number") setSimTime(simData.sim_time);
-          if (simData.spec) applySpec(simData.spec);
-        }
+        setGraph(graphData);
+        setFleet(fleetData.agvs || []);
+        setEvents(eventsData.events || []);
+        setTasks(tasksData);
+        if (simData.kpis) setKpis(simData.kpis);
+        if (typeof simData.sim_time === "number") setSimTime(simData.sim_time);
+        if (typeof simData.speed === "number") setSimSpeed(simData.speed);
+        if (simData.engine_version) setEngineVersion(simData.engine_version);
+        applySpec(simData.spec);
       } catch {
-        // ignore and rely on WebSocket/live updates if available
+        // 401 already logged out via apiReq; otherwise rely on live WS updates
       }
     };
 
@@ -84,7 +54,7 @@ export function useWebSocket() {
       const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
       const authToken = useAuth.getState().token;
       const authQuery = authToken ? `?token=${encodeURIComponent(authToken)}` : "";
-      const ws = new WebSocket(`${protocol}//${wsBase}/ws${authQuery}`);
+      const ws = new WebSocket(`${protocol}//${window.location.host}/ws${authQuery}`);
       wsRef.current = ws;
 
       ws.onopen = () => {
@@ -95,6 +65,8 @@ export function useWebSocket() {
         try {
           const data = JSON.parse(event.data);
           if (data.type === "initial_state" || data.type === "state_update") {
+            // The server only includes the graph when its congestion changes,
+            // so a missing graph field means "keep the current one".
             if (data.graph) setGraph(data.graph);
             if (data.fleet?.agvs) setFleet(data.fleet.agvs);
             if (data.tasks) setTasks(data.tasks);
@@ -105,11 +77,13 @@ export function useWebSocket() {
               setEvents(data.events);
               for (const ev of data.events) {
                 if (ev.severity && ev.severity !== "info" && ev.id && !notifiedIdsRef.current.has(ev.id)) {
-                  if (notifiedIdsRef.current.size > 200) notifiedIdsRef.current.clear();
                   notifiedIdsRef.current.add(ev.id);
                   addNotification(ev);
                 }
               }
+              // Ids are tiny; never clear the set — clearing would re-notify
+              // alerts still present in the rolling event window.
+              if (notifiedIdsRef.current.size > 5000) notifiedIdsRef.current.clear();
             }
           }
         } catch {
@@ -117,9 +91,18 @@ export function useWebSocket() {
         }
       };
 
-      ws.onclose = () => {
-        console.log("[HarborFlow] WebSocket disconnected, reconnecting in 2s...");
+      ws.onclose = (event) => {
+        // Ignore stale sockets: cleanup() closes us after nulling wsRef, and
+        // without this guard every close would re-arm a reconnect timer.
+        if (wsRef.current !== ws) return;
         wsRef.current = null;
+        if (event.code === 4401) {
+          // Token expired/invalid — sign out instead of retrying forever.
+          console.warn("[HarborFlow] WebSocket rejected (4401) — logging out");
+          useAuth.getState().logout();
+          return;
+        }
+        console.log("[HarborFlow] WebSocket disconnected, reconnecting in 2s...");
         if (timerRef.current) clearTimeout(timerRef.current);
         timerRef.current = setTimeout(connect, 2000);
       };
@@ -128,11 +111,15 @@ export function useWebSocket() {
     connect();
 
     return () => {
-      if (timerRef.current) clearTimeout(timerRef.current);
-      wsRef.current?.close();
+      // Mark this socket stale first so its onclose won't re-arm a timer,
+      // then actually close it.
+      const ws = wsRef.current;
       wsRef.current = null;
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = null;
+      ws?.close();
     };
-  }, [setGraph, setFleet, setEvents, setTasks, setKpis, setSimTime, setActiveSpec, addNotification]);
+  }, []);
 
   return wsRef;
 }

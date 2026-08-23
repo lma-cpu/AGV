@@ -12,8 +12,8 @@ const REASON_LABELS: Record<string, string> = {
 
 const REASON_TONES: Record<string, string> = {
   not_idle: "text-ink-faint",
-  below_floor: "text-rose-400",
-  already_chosen: "text-amber-400",
+  below_floor: "text-rose-600 dark:text-rose-400",
+  already_chosen: "text-amber-600 dark:text-amber-400",
 };
 
 export default function PrologReasoningCard() {
@@ -35,12 +35,15 @@ export default function PrologReasoningCard() {
       }
     };
     load();
-    const id = setInterval(load, 3000);
+    // Poll fast while Prolog dispatch is active; otherwise a slow refresh is
+    // enough to keep the availability/policy badge current.
+    const period = status !== null && status.assignment_policy.includes("prolog") ? 3000 : 15000;
+    const id = setInterval(load, period);
     return () => {
       cancelled = true;
       clearInterval(id);
     };
-  }, []);
+  }, [status?.assignment_policy]);
 
   const last = status?.last_dispatch;
   const isProlog = status?.assignment_policy === "prolog";
@@ -55,7 +58,9 @@ export default function PrologReasoningCard() {
 
   const toggleAll = () => {
     if (!last) return;
-    setExpanded((prev) => (prev.size === 0 ? new Set(last.decisions.map((d) => d.task_id)) : new Set()));
+    const allIds = last.decisions.map((d) => d.task_id);
+    const allExpanded = allIds.length > 0 && expanded.size >= allIds.length;
+    setExpanded(allExpanded ? new Set() : new Set(allIds));
   };
 
   const candidatesByTask = new Map<string, { agv_id: string; battery: number; distance: number }[]>();
@@ -75,7 +80,7 @@ export default function PrologReasoningCard() {
     <Card>
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <span className="p-2 rounded-xl bg-violet-500/15 text-violet-400">
+          <span className="p-2 rounded-xl bg-violet-500/15 text-violet-600 dark:text-violet-400">
             <BrainCircuit className="w-4 h-4" />
           </span>
           <div>
@@ -94,7 +99,7 @@ export default function PrologReasoningCard() {
         </div>
       </div>
 
-      {error && <p className="mt-4 text-[11px] font-mono text-rose-400">{error}</p>}
+      {error && <p className="mt-4 text-[11px] font-mono text-rose-600 dark:text-rose-400">{error}</p>}
 
       {!error && !isProlog && (
         <div className="mt-4 rounded-2xl border border-dashed border-line/60 px-3 py-8 text-center text-[11px] font-mono text-ink-faint">
@@ -127,7 +132,7 @@ export default function PrologReasoningCard() {
                   onClick={toggleAll}
                   className="text-[10px] font-mono text-accent-strong hover:underline"
                 >
-                  {expanded.size === last.decisions.length ? "Collapse all" : "Expand all"}
+                  {last.decisions.length > 0 && expanded.size >= last.decisions.length ? "Collapse all" : "Expand all"}
                 </button>
               </div>
 
@@ -147,7 +152,7 @@ export default function PrologReasoningCard() {
                         )}
                         <span className="text-[10px] font-mono text-accent-strong font-semibold">{d.task_id}</span>
                         <span className="text-[10px] font-mono text-ink-faint">{d.pickup} →</span>
-                        <span className="flex items-center gap-1.5 text-[10px] font-mono text-emerald-400 font-semibold">
+                        <span className="flex items-center gap-1.5 text-[10px] font-mono text-emerald-600 dark:text-emerald-400 font-semibold">
                           <Radio className="w-3 h-3" />
                           {d.agv_id}
                         </span>
@@ -162,7 +167,7 @@ export default function PrologReasoningCard() {
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-2 px-3 pb-3">
                           {/* Candidates */}
                           <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-2">
-                            <div className="flex items-center gap-1.5 text-[10px] font-mono text-emerald-400 mb-1.5">
+                            <div className="flex items-center gap-1.5 text-[10px] font-mono text-emerald-600 dark:text-emerald-400 mb-1.5">
                               <CheckCircle2 className="w-3 h-3" /> Eligible candidates
                             </div>
                             {(candidatesByTask.get(d.task_id) ?? []).length === 0 && (
@@ -173,11 +178,11 @@ export default function PrologReasoningCard() {
                                 <div
                                   key={c.agv_id}
                                   className={`flex items-center justify-between text-[10px] font-mono ${
-                                    c.agv_id === d.agv_id ? "text-emerald-400 font-semibold" : "text-ink-soft"
+                                    c.agv_id === d.agv_id ? "text-emerald-600 dark:text-emerald-400 font-semibold" : "text-ink-soft"
                                   }`}
                                 >
                                   <span className="flex items-center gap-1.5">
-                                    <TruckIcon />
+                                    <TraceDot />
                                     {c.agv_id}
                                     {c.agv_id === d.agv_id && <span className="text-[9px]">← chosen</span>}
                                   </span>
@@ -191,7 +196,7 @@ export default function PrologReasoningCard() {
 
                           {/* Rejected */}
                           <div className="rounded-xl border border-rose-500/20 bg-rose-500/5 p-2">
-                            <div className="flex items-center gap-1.5 text-[10px] font-mono text-rose-400 mb-1.5">
+                            <div className="flex items-center gap-1.5 text-[10px] font-mono text-rose-600 dark:text-rose-400 mb-1.5">
                               <XCircle className="w-3 h-3" /> Rejected
                             </div>
                             {(rejectedByTask.get(d.task_id) ?? []).length === 0 && (
@@ -204,7 +209,7 @@ export default function PrologReasoningCard() {
                                   className="flex items-center justify-between text-[10px] font-mono text-ink-soft"
                                 >
                                   <span className="flex items-center gap-1.5">
-                                    <TruckIcon />
+                                    <TraceDot />
                                     {r.agv_id}
                                   </span>
                                   <span className={`${REASON_TONES[r.reason] ?? "text-ink-faint"} text-right`}>
@@ -228,6 +233,6 @@ export default function PrologReasoningCard() {
   );
 }
 
-function TruckIcon() {
+function TraceDot() {
   return <span className="inline-block w-2 h-2 rounded-full bg-accent/40" />;
 }

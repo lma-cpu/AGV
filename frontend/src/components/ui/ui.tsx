@@ -48,8 +48,10 @@ export function Card({
       </motion.div>
     );
   }
+  // No tilt → no springs wired; attaching the handlers would run them on
+  // every mousemove for zero visual effect.
   return (
-    <div id={id} className={cls} style={style} onMouseMove={onMove} onMouseLeave={onLeave}>
+    <div id={id} className={cls} style={style}>
       {children}
     </div>
   );
@@ -61,6 +63,13 @@ export function CardLabel({ children, className = "" }: { children: ReactNode; c
       {children}
     </div>
   );
+}
+
+/* ------------------------------------------------------------------ */
+/* Skeleton placeholder (pre-first-WS-push loading state)              */
+/* ------------------------------------------------------------------ */
+export function Skeleton({ className = "" }: { className?: string }) {
+  return <div aria-hidden className={`skeleton rounded-xl ${className}`} />;
 }
 
 export function CardTitle({ children, className = "" }: { children: ReactNode; className?: string }) {
@@ -91,16 +100,20 @@ export function ProgressBar({
   value,
   className = "",
   barClassName = "",
+  barColor,
 }: {
   value: number;
   className?: string;
   barClassName?: string;
+  /** Optional inline color override (e.g. batteryColor) on the fill. */
+  barColor?: string;
 }) {
-  const pct = Math.max(0, Math.min(100, value));
+  const pct = Math.max(0, Math.min(100, Number.isFinite(value) ? value : 0));
   return (
     <div className={`h-1.5 w-full rounded-full bg-slate-100 overflow-hidden ${className}`}>
       <motion.div
         className={`h-full rounded-full bg-accent ${barClassName}`}
+        style={barColor ? { backgroundColor: barColor } : undefined}
         initial={{ width: 0 }}
         animate={{ width: `${pct}%` }}
         transition={{ type: "spring", stiffness: 90, damping: 20 }}
@@ -193,6 +206,21 @@ export function GlowButton({
 }
 
 /* ------------------------------------------------------------------ */
+/* Shared icon-chip tones (single source for KPI/stat cards)           */
+/* ------------------------------------------------------------------ */
+export type StatTone = "default" | "accent" | "blue" | "amber" | "red" | "green" | "violet";
+
+export const kpiTones: Record<StatTone, string> = {
+  default: "bg-slate-100 text-slate-600",
+  accent: "bg-accent-soft text-accent-strong",
+  blue: "bg-blue-50 text-blue-600",
+  amber: "bg-amber-50 text-amber-600",
+  red: "bg-rose-50 text-rose-600",
+  green: "bg-emerald-50 text-emerald-600",
+  violet: "bg-violet-500/15 text-violet-600 dark:text-violet-400",
+};
+
+/* ------------------------------------------------------------------ */
 /* Stat row                                                            */
 /* ------------------------------------------------------------------ */
 export function Stat({
@@ -206,24 +234,27 @@ export function Stat({
   value: ReactNode;
   sub?: ReactNode;
   icon?: ReactNode;
-  tone?: "default" | "accent" | "blue" | "amber" | "red" | "green";
+  tone?: StatTone;
 }) {
-  const tones: Record<string, string> = {
-    default: "bg-slate-100 text-slate-600",
-    accent: "bg-accent-soft text-accent-strong",
-    blue: "bg-blue-50 text-blue-600",
-    amber: "bg-amber-50 text-amber-600",
-    red: "bg-rose-50 text-rose-600",
-    green: "bg-emerald-50 text-emerald-600",
-  };
   return (
-    <div className="rounded-2xl bg-white/50 backdrop-blur-xl border border-line/70 shadow-[inset_0_1px_0_rgba(255,255,255,0.6)] dark:bg-white/[0.04] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] px-3.5 py-3">
-      <div className="flex items-center gap-2">
-        {icon && <span className={`p-1.5 rounded-lg ${tones[tone]}`}>{icon}</span>}
+    <div
+      title={label}
+      className="rounded-2xl bg-white/50 backdrop-blur-xl border border-line/70 shadow-[inset_0_1px_0_rgba(255,255,255,0.6)] dark:bg-white/[0.04] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] px-3.5 py-3"
+    >
+      <div className="flex items-center gap-2.5">
+        {icon && (
+          <span className={`flex w-8 h-8 items-center justify-center rounded-lg shrink-0 ${kpiTones[tone]}`}>
+            {icon}
+          </span>
+        )}
         <div className="min-w-0">
-          <div className="text-[10px] font-mono uppercase tracking-wide text-ink-faint">{label}</div>
-          <div className="text-lg font-semibold text-ink leading-tight">{value}</div>
-          {sub && <div className="text-[10px] text-ink-faint">{sub}</div>}
+          {/* Single-line label: wide-tracked mono wrapped badly in narrow
+              columns and pushed the number away from its label. */}
+          <div className="text-[10px] font-mono uppercase tracking-[0.08em] text-ink-faint whitespace-nowrap truncate">
+            {label}
+          </div>
+          <div className="mt-px text-lg font-semibold text-ink leading-tight">{value}</div>
+          {sub && <div className="text-[10px] text-ink-faint truncate">{sub}</div>}
         </div>
       </div>
     </div>
@@ -235,7 +266,7 @@ export function Stat({
 /* ------------------------------------------------------------------ */
 const SCRAMBLE_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*()<>/?";
 
-function prefersReducedMotion(): boolean {
+export function prefersReducedMotion(): boolean {
   return typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 }
 

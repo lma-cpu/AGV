@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { Save, SlidersHorizontal, Gauge } from "lucide-react";
 import { Card, CardTitle, PageHeader, StatusBadge, GlowButton } from "../ui/ui";
+import { useStore } from "../../stores/useStore";
 import { apiReq } from "../../api/request";
 
 interface Settings {
@@ -9,21 +10,48 @@ interface Settings {
   simulation_speed?: number;
 }
 
+interface Baseline {
+  battery: number;
+  stuck: number;
+  speed: number;
+}
+
 export default function SettingsView() {
-  const [batteryThreshold, setBatteryThreshold] = useState(25);
-  const [stuckThreshold, setStuckThreshold] = useState(10);
-  const [simulationSpeed, setSimulationSpeed] = useState(1);
+  const { simSpeed: storeSpeed, setSimSpeed, pushToast } = useStore();
+  const [batteryThreshold, setBatteryThreshold] = useState<number | null>(null);
+  const [stuckThreshold, setStuckThreshold] = useState<number | null>(null);
+  const [baseline, setBaseline] = useState<Baseline | null>(null);
   const [saved, setSaved] = useState(false);
 
   useEffect(() => {
+    let cancelled = false;
     apiReq<Settings>("/api/settings")
       .then((data) => {
+        if (cancelled) return;
         setBatteryThreshold(data.battery_threshold);
         setStuckThreshold(data.stuck_threshold_s);
-        setSimulationSpeed(data.simulation_speed ?? 1);
+        // Read the store imperatively: this effect only runs on mount and
+        // shouldn't subscribe to (or race with) live speed changes.
+        const speed = typeof data.simulation_speed === "number" ? data.simulation_speed : useStore.getState().simSpeed;
+        setSimSpeed(speed);
+        setBaseline({ battery: data.battery_threshold, stuck: data.stuck_threshold_s, speed });
       })
       .catch(() => {});
-  }, []);
+    return () => {
+      cancelled = true;
+    };
+  }, [setSimSpeed]);
+
+  // "Unsaved" only when something actually differs from the server — the old
+  // badge showed "unsaved" forever, even immediately after a fresh load.
+  const dirty =
+    baseline !== null &&
+    batteryThreshold !== null &&
+    stuckThreshold !== null &&
+    (batteryThreshold !== baseline.battery ||
+      stuckThreshold !== baseline.stuck ||
+      Math.abs(storeSpeed - baseline.speed) > 1e-9);
+  const loading = batteryThreshold === null || stuckThreshold === null;
 
   const save = async () => {
     try {
@@ -33,13 +61,16 @@ export default function SettingsView() {
         body: JSON.stringify({
           battery_threshold: batteryThreshold,
           stuck_threshold_s: stuckThreshold,
-          simulation_speed: simulationSpeed,
+          simulation_speed: storeSpeed,
         }),
       });
+      setBaseline({ battery: batteryThreshold!, stuck: stuckThreshold!, speed: storeSpeed });
       setSaved(true);
       setTimeout(() => setSaved(false), 2000);
-    } catch {
-      // leave unsaved on failure
+      pushToast("Settings saved.", "success");
+    } catch (err) {
+      // A silent failure here left users clicking Save with no feedback.
+      pushToast(err instanceof Error ? err.message : "Save failed — is the backend running?", "error");
     }
   };
 
@@ -49,24 +80,29 @@ export default function SettingsView() {
         eyebrow="Configuration"
         title="Settings"
         subtitle="System-wide preferences for operational thresholds"
-        right={<StatusBadge label={saved ? "saved" : "unsaved"} tone={saved ? "green" : "neutral"} />}
+        right={
+          <StatusBadge
+            label={saved ? "saved" : dirty ? "unsaved" : loading ? "loading" : "synced"}
+            tone={saved ? "green" : dirty ? "amber" : "neutral"}
+          />
+        }
       />
 
       <div className="space-y-4">
         <Card>
           <div className="flex items-center gap-2 mb-4">
-            <span className="p-2 rounded-xl bg-blue-500/15 text-blue-400"><SlidersHorizontal className="w-4 h-4" /></span>
+            <span className="p-2 rounded-xl bg-blue-50 text-blue-600 dark:bg-blue-500/15 dark:text-blue-400"><SlidersHorizontal className="w-4 h-4" /></span>
             <CardTitle>Thresholds</CardTitle>
           </div>
           <div className="space-y-3">
             <div>
-              <label className="text-[11px] font-mono text-ink-soft block mb-1">Low battery threshold: <span className="text-accent-strong font-semibold">{batteryThreshold}%</span></label>
-              <input type="range" min={10} max={50} value={batteryThreshold} onChange={(e) => setBatteryThreshold(Number(e.target.value))}
+              <label className="text-[11px] font-mono text-ink-soft block mb-1">Low battery threshold: <span className="text-accent-strong font-semibold">{batteryThreshold ?? "…"}%</span></label>
+              <input type="range" min={10} max={50} value={batteryThreshold ?? 25} disabled={loading} onChange={(e) => setBatteryThreshold(Number(e.target.value))}
                 className="w-full h-1 accent-[var(--color-accent)]" />
             </div>
             <div>
-              <label className="text-[11px] font-mono text-ink-soft block mb-1">Stuck detection: <span className="text-accent-strong font-semibold">{stuckThreshold}s</span></label>
-              <input type="range" min={3} max={30} value={stuckThreshold} onChange={(e) => setStuckThreshold(Number(e.target.value))}
+              <label className="text-[11px] font-mono text-ink-soft block mb-1">Stuck detection: <span className="text-accent-strong font-semibold">{stuckThreshold ?? "…"}s</span></label>
+              <input type="range" min={3} max={30} value={stuckThreshold ?? 10} disabled={loading} onChange={(e) => setStuckThreshold(Number(e.target.value))}
                 className="w-full h-1 accent-[var(--color-accent)]" />
             </div>
           </div>
@@ -74,23 +110,23 @@ export default function SettingsView() {
 
         <Card>
           <div className="flex items-center gap-2 mb-4">
-            <span className="p-2 rounded-xl bg-emerald-500/15 text-emerald-400"><Gauge className="w-4 h-4" /></span>
+            <span className="p-2 rounded-xl bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400"><Gauge className="w-4 h-4" /></span>
             <CardTitle>Simulation Speed</CardTitle>
           </div>
           <div className="space-y-3">
             <div>
-              <label className="text-[11px] font-mono text-ink-soft block mb-1">Simulation speed: <span className="text-accent-strong font-semibold">{simulationSpeed.toFixed(2)}x</span></label>
-              <input type="range" min={0.25} max={5} step={0.25} value={simulationSpeed} onChange={(e) => setSimulationSpeed(Number(e.target.value))}
+              <label className="text-[11px] font-mono text-ink-soft block mb-1">Simulation speed: <span className="text-accent-strong font-semibold">{storeSpeed.toFixed(2)}x</span></label>
+              <input type="range" min={0.25} max={5} step={0.25} value={storeSpeed} onChange={(e) => setSimSpeed(Number(e.target.value))}
                 className="w-full h-1 accent-[var(--color-accent)]" />
               <div className="flex justify-between text-[9px] font-mono text-ink-faint mt-1">
                 <span>0.25x</span><span>1x</span><span>5x</span>
               </div>
-              <div className="text-[10px] font-mono text-ink-faint mt-2">Faster speeds advance the simulation clock and battery drain more quickly. Path planning accounts for reserved segments at the current speed.</div>
+              <div className="text-[10px] font-mono text-ink-faint mt-2">Faster speeds advance the simulation clock and battery drain more quickly. Path planning accounts for reserved segments at the current speed. This is the same control as the speed selector on the Simulation page.</div>
             </div>
           </div>
         </Card>
 
-        <GlowButton onClick={save} className="px-4 py-2.5 text-xs font-mono">
+        <GlowButton onClick={save} disabled={loading} className="px-4 py-2.5 text-xs font-mono disabled:opacity-60">
           <Save className="w-3.5 h-3.5" /> {saved ? "Saved" : "Save Settings"}
         </GlowButton>
       </div>

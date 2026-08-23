@@ -4,6 +4,8 @@ import { Card, CardLabel, CardTitle, PageHeader, StatusBadge, GlowButton } from 
 import { useStore } from "../../stores/useStore";
 import { configureSim } from "../../api/sim";
 import { apiReq } from "../../api/request";
+import { DEFAULT_LOW_BATTERY_THRESHOLD } from "../../helpers/battery";
+import { formatSimClock } from "../../helpers/time";
 import type { ScenarioSpec } from "../../types";
 
 const CHARGING_STATIONS = ["Charge-1", "Charge-2", "Charge-3", "Charge-4"];
@@ -12,7 +14,7 @@ const DEFAULT_SPEC: ScenarioSpec = {
   name: "Live scenario",
   fleet_size: 8,
   crane_count: 2,
-  battery_threshold: 35.0,
+  battery_threshold: DEFAULT_LOW_BATTERY_THRESHOLD,
   charge_rate: 8.0,
   battery_drain_rate: 0.25,
   agv_speed: 2.0,
@@ -38,36 +40,37 @@ const DEFAULT_SPEC: ScenarioSpec = {
 
 const SPEEDS = [0.25, 0.5, 1, 2, 4];
 
-function fmtSim(s: number): string {
-  const t = Math.max(0, Math.floor(s));
-  const h = Math.floor(t / 3600);
-  const m = Math.floor((t % 3600) / 60);
-  const sec = t % 60;
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return h > 0 ? `${h}:${pad(m)}:${pad(sec)}` : `${m}:${pad(sec)}`;
-}
+const edgesToText = (edges: string[][]) => edges.map((e) => e.join(",")).join("\n");
+const tasksToText = (tasks: string[][]) => tasks.map((t) => t.join(",")).join("\n");
 
 export default function SimulationView() {
-  const { simTime, activeSpec, setActiveSpec } = useStore();
+  const { simTime, activeSpec, setActiveSpec, simSpeed, setSimSpeed, engineVersion, pushToast } = useStore();
   const [spec, setSpec] = useState<ScenarioSpec>(() => ({ ...(activeSpec ?? DEFAULT_SPEC) }));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [speed, setSpeed] = useState(1);
   const [closedEdgesText, setClosedEdgesText] = useState("");
-  const [taskListText, setTaskListText] = useState("QC-1,a-entry\nQC-2,e-entry\nQC-3,f-entry\nGate,Yard");
+  const [taskListText, setTaskListText] = useState("");
+  const [resetArmed, setResetArmed] = useState(false);
+
+  // Sim speed lives in the store so this select and the Settings slider can
+  // never disagree (both previously kept independent local copies).
+  const speed = simSpeed;
 
   useEffect(() => {
-    apiReq<{ simulation_speed?: number }>("/api/settings")
-      .then((data) => setSpeed(data.simulation_speed ?? 1))
-      .catch(() => {});
-  }, []);
-
-  useEffect(() => {
-    if (activeSpec) setSpec({ ...activeSpec });
+    if (activeSpec) {
+      setSpec({ ...activeSpec });
+      // Keep the raw textareas in lockstep with the spec — the task list used
+      // to show sample rows that were never part of the actual payload.
+      setClosedEdgesText(edgesToText(activeSpec.closed_edges ?? []));
+      setTaskListText(tasksToText(activeSpec.task_list ?? []));
+    }
   }, [activeSpec]);
 
   const setNum = (key: keyof ScenarioSpec, value: string) =>
-    setSpec((s) => ({ ...s, [key]: Number(value) }));
+    setSpec((s) => {
+      const n = Number(value);
+      return { ...s, [key]: value !== "" && Number.isFinite(n) ? n : s[key] };
+    });
 
   const patchClosedEdges = (text: string) => {
     setClosedEdgesText(text);
@@ -102,7 +105,7 @@ export default function SimulationView() {
     }));
 
   const changeSpeed = async (v: number) => {
-    setSpeed(v);
+    setSimSpeed(v);
     try {
       await apiReq("/api/settings", {
         method: "PUT",
@@ -120,17 +123,29 @@ export default function SimulationView() {
     try {
       const res = await configureSim(spec);
       setActiveSpec(res.spec);
+      pushToast("Scenario applied — the live app has been reconfigured.", "success");
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      const msg = e instanceof Error ? e.message : String(e);
+      setError(msg);
+      pushToast(`Scenario rejected: ${msg}`, "error");
     } finally {
       setBusy(false);
     }
   };
 
+  // Two-step confirm — one accidental click on "Restore defaults" used to
+  // wipe a carefully tuned scenario form with no way back.
   const handleReset = () => {
+    if (!resetArmed) {
+      setResetArmed(true);
+      setTimeout(() => setResetArmed(false), 3000);
+      return;
+    }
+    setResetArmed(false);
     setSpec({ ...DEFAULT_SPEC });
     setClosedEdgesText("");
     setTaskListText("");
+    pushToast("Form restored to defaults (not yet applied).", "info");
   };
 
   return (
@@ -144,20 +159,25 @@ export default function SimulationView() {
             <span className="flex items-center gap-1.5 text-[10px] font-mono text-emerald-600">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" /> running
             </span>
-            <span className="flex items-center gap-1 px-2 py-1 rounded-lg bg-navy text-white text-[11px] font-mono tabular-nums">
-              <Timer className="w-3 h-3" /> {fmtSim(simTime)}
-            </span>
-            <select
-              value={speed}
-              onChange={(e) => changeSpeed(Number(e.target.value))}
-              title="Simulation speed"
-              className="text-[11px] font-mono bg-slate-500/10 border border-line/60 rounded-lg px-1.5 py-1 focus:outline-none focus:ring-2 focus:ring-accent/30 text-ink"
-            >
-              {SPEEDS.map((s) => (
-                <option key={s} value={s} className="bg-navy text-ink">{s}x</option>
-              ))}
-            </select>
-            <StatusBadge label="engine 1.0.0" tone="blue" />
+            {/* Clock + speed live in the global nav chip on md+ screens —
+                showing them here too put two clocks on one screen. Phones
+                (where the nav chip is hidden) still need local controls. */}
+            <div className="flex items-center gap-2 md:hidden">
+              <span className="flex items-center gap-1 px-2 py-1 rounded-lg bg-navy text-white text-[11px] font-mono tabular-nums">
+                <Timer className="w-3 h-3" /> {formatSimClock(simTime)}
+              </span>
+              <select
+                value={speed}
+                onChange={(e) => changeSpeed(Number(e.target.value))}
+                title="Simulation speed"
+                className="text-[11px] font-mono bg-slate-500/10 border border-line/60 rounded-lg px-1.5 py-1 focus:outline-none focus:ring-2 focus:ring-accent/30 text-ink"
+              >
+                {SPEEDS.map((s) => (
+                  <option key={s} value={s} className="bg-navy text-ink">{s}x</option>
+                ))}
+              </select>
+            </div>
+            <StatusBadge label={`engine ${engineVersion || "…"}`} tone="blue" />
           </div>
         }
       />
@@ -178,9 +198,11 @@ export default function SimulationView() {
             </div>
             <button
               onClick={handleReset}
-              className="flex items-center gap-1 text-[10px] font-mono text-ink-faint hover:text-ink"
+              className={`flex items-center gap-1 text-[10px] font-mono transition-colors ${
+                resetArmed ? "text-rose-600 dark:text-rose-400 font-semibold" : "text-ink-faint hover:text-ink"
+              }`}
             >
-              <RotateCw className="w-3 h-3" /> Reset
+              <RotateCw className="w-3 h-3" /> {resetArmed ? "Click again to confirm" : "Restore defaults"}
             </button>
           </div>
 
@@ -254,19 +276,26 @@ export default function SimulationView() {
                   options={[["arrival", "Continuous"], ["list", "Fixed list"]]}
                   onChange={(v) => setSpec((s) => ({ ...s, task_mode: v as ScenarioSpec["task_mode"] }))}
                 />
-                {spec.task_mode === "arrival" ? (
-                  <>
-                    <div className="col-span-2 text-[11px] text-white/40">
-                      Tasks auto-generate while AGVs are idle, capped at Count.
-                    </div>
+              {spec.task_mode === "arrival" ? (
+                <>
+                  <div className="col-span-2 text-[11px] text-ink-faint">
+                    Tasks auto-generate while AGVs are idle, capped at Count.
+                  </div>
                     <NumField label="Count" value={spec.task_count} min={1} max={500} step={1} onChange={(v) => setNum("task_count", v)} />
+                    <NumField label="Arrival /min" value={spec.task_arrival_rate} min={0} max={30} step={0.5} onChange={(v) => setNum("task_arrival_rate", v)} />
                   </>
                 ) : null}
               </div>
               {spec.task_mode === "list" ? (
                 <div className="mt-2">
                   <FieldLabel>Task list (pickup,dropoff per line)</FieldLabel>
-                  <textarea value={taskListText} onChange={(e) => patchTaskList(e.target.value)} rows={4} className={`${inputCls} font-mono text-[11px]`} />
+                  <textarea
+                    value={taskListText}
+                    onChange={(e) => patchTaskList(e.target.value)}
+                    rows={4}
+                    placeholder={"QC-1,a-entry\nQC-2,e-entry\nGate,Yard"}
+                    className={`${inputCls} font-mono text-[11px]`}
+                  />
                 </div>
               ) : null}
             </div>
@@ -275,7 +304,6 @@ export default function SimulationView() {
               <FieldLabel>Closed edges (n1,n2 per line)</FieldLabel>
               <textarea value={closedEdgesText} onChange={(e) => patchClosedEdges(e.target.value)} rows={2} placeholder="e.g. QC-1,M-1" className={`${inputCls} font-mono text-[11px]`} />
             </div>
-
             <div>
               <FieldLabel>Costs</FieldLabel>
               <div className="grid grid-cols-2 gap-2">
@@ -334,7 +362,17 @@ function NumField({
         min={min}
         max={max}
         step={step}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={(e) => {
+          // Native min/max do not constrain typed input — clamp here so
+          // out-of-range values (or 1e9) never reach the spec payload.
+          const raw = e.target.value;
+          if (raw === "") {
+            onChange("");
+            return;
+          }
+          const n = Number(raw);
+          onChange(String(Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : raw));
+        }}
         className={inputCls}
       />
     </label>
