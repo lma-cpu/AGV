@@ -362,8 +362,10 @@ export default function DashboardView() {
             {tasks.active.slice(0, 2).map((t) => (
               <div key={t.id} className="flex items-center gap-2 text-[10px]">
                 <span className="w-1.5 h-1.5 rounded-full bg-accent shrink-0" />
-                <span className="font-mono text-ink-soft truncate">{t.pickup_node} → {t.dropoff_node}</span>
-                {t.assigned_agv && <span className="font-mono text-ink-faint ml-auto">{t.assigned_agv}</span>}
+                {/* AGV id hugs the route (fixed gap) — ml-auto pushed it to
+                    the card edge where it read as the next row's label. */}
+                <span className="font-mono text-ink-soft truncate flex-1">{t.pickup_node} → {t.dropoff_node}</span>
+                {t.assigned_agv && <span className="font-mono text-ink-faint shrink-0">{t.assigned_agv}</span>}
               </div>
             ))}
             {tasks.active.length === 0 && (

@@ -123,9 +123,12 @@ export default function AnalyticsView() {
               { l: "Maint.", v: statusSplit.maintenance, c: "#f43f5e" },
               { l: "Disabled", v: statusSplit.disabled, c: "#334155" },
             ].map((b) => (
-              <div key={b.l} className="flex items-center gap-1.5 text-[10px] font-mono text-ink-soft">
-                <span className="w-1.5 h-1.5 rounded-full" style={{ background: b.c }} />
-                {b.l} <span className="ml-auto font-semibold text-ink">{b.v}</span>
+              // Contained pill per row — the old bare flex row pushed the
+              // number to the far edge, where it read as the next row's label.
+              <div key={b.l} className="flex items-center gap-1.5 rounded-lg border border-line/60 bg-slate-500/10 px-2 py-1">
+                <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: b.c }} />
+                <span className="text-[10px] font-mono text-ink-soft truncate">{b.l}</span>
+                <span className="ml-auto font-mono text-[11px] font-bold text-ink tabular-nums">{b.v}</span>
               </div>
             ))}
           </div>
@@ -175,9 +178,9 @@ export default function AnalyticsView() {
               per-zone composition itself is the useful view. */}
           <div className="mt-4 space-y-1.5 max-h-44 overflow-y-auto soft-scroll pr-1">
             {[...zoneLoad.entries()].sort((a, b) => b[1] - a[1]).map(([z, n]) => (
-              <div key={z} className="flex items-center gap-2 text-[10px] font-mono text-ink-soft">
-                <span className="capitalize flex-1 truncate">{z.replace("_", " ")}</span>
-                <span className="font-semibold text-ink">{n}</span>
+              <div key={z} className="flex items-center gap-2 rounded-lg border border-line/60 bg-slate-500/10 px-2 py-1">
+                <span className="capitalize flex-1 truncate text-[10px] font-mono text-ink-soft">{z.replace("_", " ")}</span>
+                <span className="font-mono text-[11px] font-bold text-ink tabular-nums">{n}</span>
               </div>
             ))}
           </div>
