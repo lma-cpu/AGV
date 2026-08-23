@@ -142,7 +142,8 @@ export default function TasksView() {
           <Stat label="Pending" value={tasks.pending.length} tone="accent" icon={<ClipboardList className="w-4 h-4" />} />
           <Stat label="Active" value={tasks.active.length} tone="blue" icon={<Truck className="w-4 h-4" />} />
           <Stat label="Completed" value={tasks.completed.length} tone="green" icon={<CheckCircle2 className="w-4 h-4" />} />
-          <Stat label="AGVs Idle" value={assignableAgvs.length} icon={<Timer className="w-4 h-4" />} />
+          {/* It's the assignable pool — idle AND charged enough to dispatch. */}
+          <Stat label="Ready AGVs" value={assignableAgvs.length} icon={<Timer className="w-4 h-4" />} />
         </div>
       ) : (
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">

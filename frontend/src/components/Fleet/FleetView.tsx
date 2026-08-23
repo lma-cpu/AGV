@@ -247,7 +247,7 @@ export default function FleetView() {
               <button
                 onClick={() => handleCharge(selected.id)}
                 disabled={busy !== null}
-                className="w-full flex items-center justify-center gap-1.5 text-xs font-mono bg-accent-soft text-accent-strong py-2 rounded-xl hover:bg-accent/20 transition-all disabled:opacity-60"
+                className="w-full flex items-center justify-center gap-1.5 text-xs font-mono bg-accent-soft text-accent-strong py-2 rounded-lg hover:bg-accent/20 transition-all disabled:opacity-60"
               >
                 <Zap className={`w-3 h-3 ${busy === "charge" ? "animate-pulse" : ""}`} />
                 {busy === "charge" ? "Routing…" : "Send to Charge"}

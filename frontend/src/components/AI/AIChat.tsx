@@ -293,7 +293,7 @@ export default function AIChat() {
               <GlowButton
                 onClick={() => sendMessage()}
                 disabled={loading || !input.trim()}
-                className="p-2 rounded-xl"
+                className="p-2 rounded-lg"
               >
                 <Send className="w-3.5 h-3.5" />
               </GlowButton>

@@ -314,8 +314,7 @@ export default function DashboardView() {
         </div>
         )}
 
-        {/* Bottom-left hero chip: live legend */}
-        {/* Bottom-right hero chip: click hint */}
+        {/* Bottom hero chip: selection state / click hint */}
         {selectedAgvId ? (
           <div className="absolute bottom-3 left-1/2 -translate-x-1/2">
             <motion.button
