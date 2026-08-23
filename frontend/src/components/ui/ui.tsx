@@ -156,7 +156,8 @@ export function CountUp({
     return unsub;
   }, [text]);
 
-  return <span ref={ref} className={className}>{prefix}{(0).toFixed(decimals)}{suffix}</span>;
+  // Tabular figures — live-updating sans numerals otherwise jitter sideways.
+  return <span ref={ref} className={`tabular-nums ${className}`}>{prefix}{(0).toFixed(decimals)}{suffix}</span>;
 }
 
 /* ------------------------------------------------------------------ */
@@ -253,7 +254,7 @@ export function Stat({
           <div className="text-[10px] font-mono uppercase tracking-[0.08em] text-ink-faint whitespace-nowrap truncate">
             {label}
           </div>
-          <div className="mt-px text-lg font-semibold text-ink leading-tight">{value}</div>
+          <div className="mt-px text-lg font-semibold text-ink leading-tight tabular-nums">{value}</div>
           {sub && <div className="text-[10px] text-ink-faint truncate">{sub}</div>}
         </div>
       </div>
@@ -265,6 +266,10 @@ export function Stat({
 /* Scramble-in text (igloo-style heading reveal)                       */
 /* ------------------------------------------------------------------ */
 const SCRAMBLE_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*()<>/?";
+
+// Scramble is charming exactly once per session — replaying it on every view
+// switch turned every page title into a slot machine.
+let hasScrambledThisSession = false;
 
 export function prefersReducedMotion(): boolean {
   return typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -283,15 +288,16 @@ export function ScrambleText({
 }) {
   const reduced = useMemo(() => prefersReducedMotion(), []);
   const [out, setOut] = useState(() => {
-    if (prefersReducedMotion()) return text;
+    if (prefersReducedMotion() || hasScrambledThisSession) return text;
     return text.replace(/[^ ]/g, () => SCRAMBLE_CHARS[Math.floor(Math.random() * SCRAMBLE_CHARS.length)]);
   });
 
   useEffect(() => {
-    if (reduced) {
+    if (reduced || hasScrambledThisSession) {
       setOut(text);
       return;
     }
+    hasScrambledThisSession = true;
     let raf = 0;
     let start: number | null = null;
     const tick = (ts: number) => {
@@ -337,7 +343,7 @@ export function PageHeader({
   right?: ReactNode;
 }) {
   return (
-    <div className="flex flex-wrap items-end justify-between gap-4 mb-8">
+    <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
       <div>
         {eyebrow && <div className="text-[10px] font-mono uppercase tracking-[0.16em] text-accent mb-1">{eyebrow}</div>}
         <h1 className="text-2xl font-bold tracking-tight text-ink">

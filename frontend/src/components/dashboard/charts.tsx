@@ -137,27 +137,53 @@ export function AreaChart({
   const line = pts.map(([x, y], i) => `${i === 0 ? "M" : "L"}${x.toFixed(2)} ${y.toFixed(2)}`).join(" ");
   const area = `${line} L${w - pad} ${height} L${pad} ${height} Z`;
 
+  // End-point marker + live value — the chart previously had no readable
+  // "now" figure without hovering (which it never supported).
+  const [lastX, lastY] = pts[pts.length - 1];
+  const leftPct = (lastX / w) * 100;
+  const topPct = (lastY / height) * 100;
+  const labelRight = leftPct > 80;
+
   return (
-    <svg viewBox={`0 0 ${w} ${height}`} preserveAspectRatio="none" className="w-full" style={{ height }}>
-      <defs>
-        <linearGradient id={`ag-${id}`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={fill} stopOpacity="0.28" />
-          <stop offset="100%" stopColor={fill} stopOpacity="0" />
-        </linearGradient>
-      </defs>
-      <motion.path d={area} fill={`url(#ag-${id})`} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 1 }} />
-      <motion.path
-        d={line}
-        fill="none"
-        stroke={stroke}
-        strokeWidth={1.8}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        initial={{ pathLength: 0 }}
-        animate={{ pathLength: 1 }}
-        transition={{ duration: 1.1, ease: "easeOut" }}
+    <div className="relative w-full" style={{ height }}>
+      <svg viewBox={`0 0 ${w} ${height}`} preserveAspectRatio="none" className="w-full" style={{ height }}>
+        <defs>
+          <linearGradient id={`ag-${id}`} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={fill} stopOpacity="0.28" />
+            <stop offset="100%" stopColor={fill} stopOpacity="0" />
+          </linearGradient>
+        </defs>
+        <motion.path d={area} fill={`url(#ag-${id})`} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 1 }} />
+        <motion.path
+          d={line}
+          fill="none"
+          stroke={stroke}
+          strokeWidth={1.8}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          initial={{ pathLength: 0 }}
+          animate={{ pathLength: 1 }}
+          transition={{ duration: 1.1, ease: "easeOut" }}
+        />
+      </svg>
+      <span
+        aria-hidden
+        className="absolute w-1.5 h-1.5 rounded-full ring-2 ring-white/70 dark:ring-white/20"
+        style={{ left: `${leftPct}%`, top: `${topPct}%`, transform: "translate(-50%,-50%)", background: stroke }}
       />
-    </svg>
+      <span
+        className={`absolute text-[9px] font-mono font-bold text-ink tabular-nums whitespace-nowrap ${
+          labelRight ? "text-right" : ""
+        }`}
+        style={{
+          top: `${topPct}%`,
+          transform: "translateY(-50%)",
+          ...(labelRight ? { right: `calc(${100 - leftPct}% + 8px)` } : { left: `calc(${leftPct}% + 8px)` }),
+        }}
+      >
+        {clean[clean.length - 1]}
+      </span>
+    </div>
   );
 }
 
@@ -168,20 +194,32 @@ export function Bars({ data, height = 96 }: { data: { label: string; value: numb
   const max = Math.max(...data.map((d) => d.value), 1);
   return (
     <div className="flex gap-2" style={{ height }}>
-      {data.map((d) => (
-        <div key={d.label} className="flex-1 flex flex-col items-center min-w-0">
-          <div className="flex-1 w-full relative">
-            <motion.div
-              className="absolute bottom-0 left-0 right-0 rounded-t-md bg-accent"
-              initial={{ height: 0 }}
-              // Zero stays zero — a minimum-height stub reads as a nonzero value.
-              animate={{ height: d.value > 0 ? `${Math.max((d.value / max) * 100, 4)}%` : "0%" }}
-              transition={{ type: "spring", stiffness: 80, damping: 16 }}
-            />
+      {data.map((d) => {
+        // Zero stays zero — a minimum-height stub reads as a nonzero value.
+        const pct = d.value > 0 ? Math.max((d.value / max) * 100, 4) : 0;
+        return (
+          <div key={d.label} className="flex-1 flex flex-col items-center min-w-0">
+            <div className="flex-1 w-full relative">
+              {/* Value rides the bar top so no hover is needed to read counts. */}
+              {d.value > 0 && (
+                <span
+                  className="absolute left-0 right-0 text-center text-[9px] font-mono font-semibold text-ink tabular-nums"
+                  style={{ bottom: `calc(${pct}% + 3px)` }}
+                >
+                  {d.value}
+                </span>
+              )}
+              <motion.div
+                className="absolute bottom-0 left-0 right-0 rounded-t-md bg-accent"
+                initial={{ height: 0 }}
+                animate={{ height: `${pct}%` }}
+                transition={{ type: "spring", stiffness: 80, damping: 16 }}
+              />
+            </div>
+            <span className="mt-1 text-[9px] font-mono text-ink-faint truncate w-full text-center">{d.label}</span>
           </div>
-          <span className="mt-1 text-[9px] font-mono text-ink-faint truncate w-full text-center">{d.label}</span>
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }

@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { ArrowRight, CheckCircle2, ClipboardList, MapPin, Plus, Timer, Truck } from "lucide-react";
 import { useStore } from "../../stores/useStore";
-import { Card, CardLabel, CardTitle, PageHeader, StatusBadge, GlowButton, Stat } from "../ui/ui";
+import { Card, CardLabel, CardTitle, PageHeader, StatusBadge, GlowButton, Stat, Skeleton } from "../ui/ui";
 import type { Task, TasksData } from "../../types";
 import { agvsOnly } from "../../helpers/fleet";
 import { apiReq } from "../../api/request";
@@ -136,13 +136,21 @@ export default function TasksView() {
     <div className="w-[min(1240px,100%-2rem)] mx-auto pb-8">
       <PageHeader title="Tasks" />
 
-      {/* KPI strip */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
-        <Stat label="Pending" value={tasks.pending.length} tone="accent" icon={<ClipboardList className="w-4 h-4" />} />
-        <Stat label="Active" value={tasks.active.length} tone="blue" icon={<Truck className="w-4 h-4" />} />
-        <Stat label="Completed" value={tasks.completed.length} tone="green" icon={<CheckCircle2 className="w-4 h-4" />} />
-        <Stat label="AGVs Idle" value={assignableAgvs.length} icon={<Timer className="w-4 h-4" />} />
-      </div>
+      {/* KPI strip — skeleton until the first WS push lands */}
+      {fleet.length > 0 ? (
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
+          <Stat label="Pending" value={tasks.pending.length} tone="accent" icon={<ClipboardList className="w-4 h-4" />} />
+          <Stat label="Active" value={tasks.active.length} tone="blue" icon={<Truck className="w-4 h-4" />} />
+          <Stat label="Completed" value={tasks.completed.length} tone="green" icon={<CheckCircle2 className="w-4 h-4" />} />
+          <Stat label="AGVs Idle" value={assignableAgvs.length} icon={<Timer className="w-4 h-4" />} />
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
+          {[0, 1, 2, 3].map((i) => (
+            <Skeleton key={i} className="h-[62px]" />
+          ))}
+        </div>
+      )}
 
       <div className="grid grid-cols-2 xl:grid-cols-12 gap-4">
         {/* New task form */}

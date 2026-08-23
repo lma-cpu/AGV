@@ -1,13 +1,16 @@
 import { useMemo } from "react";
 import { Activity, BarChart3, Boxes, Clock, Network, Truck, Zap } from "lucide-react";
 import { useStore } from "../../stores/useStore";
-import { Card, CardLabel, CardTitle, PageHeader, StatusBadge, ProgressBar, Stat } from "../ui/ui";
+import { Card, CardLabel, CardTitle, PageHeader, StatusBadge, ProgressBar, Stat, Skeleton } from "../ui/ui";
 import { Donut, AreaChart, Bars } from "../dashboard/charts";
 import { isChargingOrRouting } from "../../helpers/battery";
 import { activeCount, agvsOnly, cranesOnly } from "../../helpers/fleet";
 
 export default function AnalyticsView() {
   const { fleet, graph, tasks, events, simTime } = useStore();
+  // Same pre-first-push gate as the Dashboard — Analytics otherwise renders
+  // a screen of zeros that snaps to values when the WS lands.
+  const ready = fleet.length > 0 && graph.nodes.length > 0;
   const agvFleet = agvsOnly(fleet);
   const agvCount = agvFleet.length;
   const craneCount = cranesOnly(fleet).length;
@@ -97,6 +100,8 @@ export default function AnalyticsView() {
         }
       />
 
+      {ready ? (
+      <>
       {/* KPI row */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
         <Stat label="Avg Speed" value={<>{avgSpeed.toFixed(1)} <span className="text-xs font-mono text-ink-faint">m/s</span></>} tone="accent" icon={<Truck className="w-4 h-4" />} />
@@ -250,11 +255,35 @@ export default function AnalyticsView() {
           <div className="mt-3 rounded-2xl bg-navy text-white px-4 py-3 flex items-center justify-between">
             <div>
               <div className="text-[9px] font-mono uppercase tracking-wide text-white/60">Current load</div>
-              <div className="text-xl font-bold mt-0.5">{capacity}%</div>
+              <div className="text-xl font-bold mt-0.5 tabular-nums">{capacity}%</div>
             </div>
             <Boxes className="w-6 h-6 text-white/50" />
           </div>
         </Card>
+      </div>
+      </>
+      ) : (
+        <SectionSkeleton />
+      )}
+    </div>
+  );
+}
+
+/* Layout-mirroring placeholder for the pre-first-push state. */
+function SectionSkeleton() {
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        {[0, 1, 2, 3].map((i) => (
+          <Skeleton key={i} className="h-[62px]" />
+        ))}
+      </div>
+      <div className="grid grid-cols-2 xl:grid-cols-12 gap-4">
+        {[0, 1, 2, 3].map((i) => (
+          <Skeleton key={`s${i}`} className="col-span-2 xl:col-span-3 h-44" />
+        ))}
+        <Skeleton className="col-span-2 xl:col-span-6 h-56" />
+        <Skeleton className="col-span-2 xl:col-span-6 h-56" />
       </div>
     </div>
   );

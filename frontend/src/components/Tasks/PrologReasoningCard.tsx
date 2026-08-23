@@ -80,7 +80,7 @@ export default function PrologReasoningCard() {
     <Card>
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <span className="p-2 rounded-xl bg-violet-500/15 text-violet-600 dark:text-violet-400">
+          <span className="flex w-8 h-8 items-center justify-center rounded-lg bg-violet-500/15 text-violet-600 dark:text-violet-400">
             <BrainCircuit className="w-4 h-4" />
           </span>
           <div>

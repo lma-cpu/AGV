@@ -35,7 +35,7 @@ function KpiStat({
           invert the order and read as a different design language. */}
       <span className="text-left min-w-0">
         <span className="block text-[9px] font-mono uppercase tracking-[0.08em] text-ink-faint whitespace-nowrap truncate">{label}</span>
-        <span className="block mt-px text-sm font-bold text-ink leading-tight">{value}</span>
+        <span className="block mt-px text-sm font-bold text-ink leading-tight tabular-nums">{value}</span>
       </span>
     </>
   );
@@ -427,7 +427,7 @@ export default function DashboardView() {
         </Card>
 
         {/* Live Activity */}
-        <Card className="xl:col-span-6 col-span-2" hover={false} id="event-stream">
+        <Card className="xl:col-span-6 col-span-2 scroll-mt-24" hover={false} id="event-stream">
           <div className="flex items-center justify-between">
             <div>
               <CardLabel>Live Activity</CardLabel>
@@ -458,7 +458,7 @@ export default function DashboardView() {
                   >
                     <button
                       onClick={() => (multi ? toggleGroup(g.key) : focusEventTarget(latest))}
-                      className={`w-full flex items-start gap-2.5 px-3 py-2 text-left transition-colors ${
+                      className={`w-full flex items-start gap-2.5 px-3 py-2 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/50 ${
                         multi
                           ? "cursor-pointer hover:bg-slate-100/70"
                           : target
@@ -516,7 +516,7 @@ export default function DashboardView() {
         </Card>
 
         {/* Alerts */}
-        <Card className="xl:col-span-6 col-span-2" hover={false} id="alerts-panel">
+        <Card className="xl:col-span-6 col-span-2 scroll-mt-24" hover={false} id="alerts-panel">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <span className="p-1.5 rounded-lg bg-rose-50 text-rose-600"><AlertTriangle className="w-3.5 h-3.5" /></span>
@@ -550,7 +550,7 @@ export default function DashboardView() {
                   key={ev.id}
                   onClick={() => focusEventTarget(ev)}
                   title={target === "fleet" ? `Go to ${ev.agv_id}` : "Go to Tasks"}
-                  className="w-full text-left flex items-start gap-2.5 rounded-xl border border-line bg-slate-50/50 px-3 py-2 cursor-pointer transition-colors hover:border-accent/40 hover:bg-accent-soft/60"
+                  className="w-full text-left flex items-start gap-2.5 rounded-xl border border-line bg-slate-50/50 px-3 py-2 cursor-pointer transition-colors hover:border-accent/40 hover:bg-accent-soft/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
                 >
                   {row}
                 </button>

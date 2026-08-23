@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { Boxes, Gauge as GaugeIcon, Navigation, Zap } from "lucide-react";
 import { useStore } from "../../stores/useStore";
 import PortMap from "../Map/PortMap";
-import { Card, PageHeader, StatusBadge, Stat } from "../ui/ui";
+import { Card, PageHeader, StatusBadge, Stat, Skeleton } from "../ui/ui";
 import { isChargingOrRouting } from "../../helpers/battery";
 import { agvsOnly } from "../../helpers/fleet";
 
@@ -31,13 +31,21 @@ export default function YardView() {
         }
       />
 
-      {/* Stat strip */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
-        <Stat label="AGVs Moving" value={stats.enRoute} tone="accent" icon={<Navigation className="w-4 h-4" />} />
-        <Stat label="Charging" value={stats.charging} tone="green" icon={<Zap className="w-4 h-4" />} />
-        <Stat label="Congested Lanes" value={stats.congested} tone="amber" icon={<GaugeIcon className="w-4 h-4" />} />
-        <Stat label="Stations Busy" value={`${stats.occupied}/${stats.stations}`} tone="blue" icon={<Boxes className="w-4 h-4" />} />
-      </div>
+      {/* Stat strip — skeleton until the first WS push lands */}
+      {fleet.length > 0 ? (
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
+          <Stat label="AGVs Moving" value={stats.enRoute} tone="accent" icon={<Navigation className="w-4 h-4" />} />
+          <Stat label="Charging" value={stats.charging} tone="green" icon={<Zap className="w-4 h-4" />} />
+          <Stat label="Congested Lanes" value={stats.congested} tone="amber" icon={<GaugeIcon className="w-4 h-4" />} />
+          <Stat label="Stations Busy" value={`${stats.occupied}/${stats.stations}`} tone="blue" icon={<Boxes className="w-4 h-4" />} />
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
+          {[0, 1, 2, 3].map((i) => (
+            <Skeleton key={i} className="h-[62px]" />
+          ))}
+        </div>
+      )}
 
       {/* Interactive map */}
       <Card className="!p-0 overflow-hidden" hover={false}>

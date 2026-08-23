@@ -313,7 +313,7 @@ export default function ReportsView() {
                   onClick={() => setWinKey(w.key)}
                   aria-pressed={winKey === w.key}
                   title={w.seconds === null ? "Whole run" : `Last ${w.label} of simulation time`}
-                  className={`px-2.5 py-1 rounded-lg text-[10px] font-mono transition-colors ${
+                  className={`px-2.5 py-1 rounded-lg text-[10px] font-mono transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 ${
                     winKey === w.key
                       ? "bg-gradient-to-r from-indigo-500 to-violet-600 text-white shadow-[0_6px_16px_-8px_rgba(99,102,241,0.9)]"
                       : "text-ink-soft hover:text-ink"
@@ -337,7 +337,7 @@ export default function ReportsView() {
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
         <Card hover={false}>
           <div className="flex items-center gap-2 mb-4">
-            <span className="p-2 rounded-xl bg-accent-soft text-accent-strong">
+            <span className="flex w-8 h-8 items-center justify-center rounded-lg bg-accent-soft text-accent-strong">
               <Receipt className="w-4 h-4" />
             </span>
             <div>
@@ -358,7 +358,7 @@ export default function ReportsView() {
         <Card hover={false}>
           <div className="flex items-center justify-between mb-4">
             <div className="flex items-center gap-2">
-              <span className={`p-2 rounded-xl ${exceptionTotal > 0 ? "bg-rose-50 text-rose-600 dark:bg-rose-500/15 dark:text-rose-400" : "bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400"}`}>
+              <span className={`flex w-8 h-8 items-center justify-center rounded-lg ${exceptionTotal > 0 ? "bg-rose-50 text-rose-600 dark:bg-rose-500/15 dark:text-rose-400" : "bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400"}`}>
                 <AlertTriangle className="w-4 h-4" />
               </span>
               <div>
@@ -377,7 +377,7 @@ export default function ReportsView() {
                   onClick={() => g.last && focusEventTarget(g.last)}
                   disabled={!g.last}
                   title={g.last ? "Go to source" : undefined}
-                  className={`w-full flex items-center gap-3 rounded-xl border px-3 py-2 text-left transition-colors ${
+                  className={`w-full flex items-center gap-3 rounded-xl border px-3 py-2 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 ${
                     g.last
                       ? "border-line bg-slate-500/10 cursor-pointer hover:border-accent/40 hover:bg-accent-soft/60"
                       : "border-line/50 bg-transparent cursor-default opacity-60"
@@ -414,7 +414,7 @@ export default function ReportsView() {
           return (
             <Card key={r.key} className="flex flex-col" hover={false}>
               <div className="flex items-start justify-between gap-3">
-                <span className="p-2.5 rounded-xl bg-accent/15 text-accent-strong">
+                <span className="flex w-9 h-9 items-center justify-center rounded-xl bg-accent/15 text-accent-strong">
                   <Icon className="w-4 h-4" />
                 </span>
                 <button
@@ -422,7 +422,7 @@ export default function ReportsView() {
                     const { file, content } = generateCsv(r.key);
                     downloadText(file, content);
                   }}
-                  className="flex items-center gap-1 text-[10px] font-mono text-ink-faint hover:text-ink transition-colors"
+                  className="flex items-center gap-1 text-[10px] font-mono text-ink-faint hover:text-ink transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 rounded-md"
                   title={`Download ${r.label} as CSV`}
                 >
                   <Download className="w-3 h-3" /> CSV
@@ -459,7 +459,7 @@ export default function ReportsView() {
                 <button
                   onClick={() => toggleOpen(r.key)}
                   aria-expanded={isOpen}
-                  className="text-[10px] font-mono text-accent-strong hover:underline"
+                  className="text-[10px] font-mono text-accent-strong hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 rounded-md"
                 >
                   {isOpen ? "Close ↑" : "Open ↓"}
                 </button>
@@ -502,7 +502,7 @@ function MiniStat({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-xl bg-slate-500/10 border border-line/60 px-3 py-2">
       <div className="text-[9px] font-mono uppercase tracking-wide text-ink-faint">{label}</div>
-      <div className="text-sm font-bold text-ink mt-0.5">{value}</div>
+      <div className="text-sm font-bold text-ink mt-0.5 tabular-nums">{value}</div>
     </div>
   );
 }
