@@ -45,8 +45,22 @@ interface TaskReport {
   rows: Task[];
 }
 
-const REPORTS: { key: ReportKey; label: string; desc: string; icon: typeof BatteryCharging; file: string }[] = [
-  {
+type OpsPrintMode = "exceptions" | "full";
+
+/** Frozen at click time so the sheet can't drift while the print dialog is
+ *  open and the simulation keeps ticking behind it. */
+interface OpsPrintSheet {
+  mode: OpsPrintMode;
+  exceptions: LogEvent[];
+  battery: BatteryReport;
+  tasks: TaskReport;
+  scenarioName: string;
+  engineVersion: string;
+  simDuration: number;
+  generatedAt: string;
+}
+
+const REPORTS: { key: ReportKey; label: string; desc: string; icon: typeof BatteryCharging; file: string }[] = [  {
     key: "battery",
     label: "Battery & Charging Report",
     desc: "Snapshot of battery levels, charging sessions and station utilization.",
@@ -217,7 +231,7 @@ export default function ReportsView() {
   // so "entire run" is truthful.
   // ------------------------------------------------------------------
   const [logLoading, setLogLoading] = useState(false);
-  const [printRows, setPrintRows] = useState<LogEvent[] | null>(null);
+  const [printSheet, setPrintSheet] = useState<OpsPrintSheet | null>(null);
 
   const loadFullExceptions = async (): Promise<LogEvent[] | null> => {
     setLogLoading(true);
@@ -279,26 +293,40 @@ export default function ReportsView() {
   };
 
   useEffect(() => {
-    if (!printRows) return;
+    if (!printSheet) return;
     // Let the print sheet commit before opening the dialog.
     const raf = requestAnimationFrame(() => window.print());
-    const after = () => setPrintRows(null);
+    const after = () => setPrintSheet(null);
     window.addEventListener("afterprint", after);
     return () => {
       cancelAnimationFrame(raf);
       window.removeEventListener("afterprint", after);
     };
-  }, [printRows]);
+  }, [printSheet]);
 
-  const printExceptions = async () => {
-    const rows = await loadFullExceptions();
-    if (rows) setPrintRows(rows);
+  // Snapshot is captured at click time — the app keeps ticking behind the
+  // print dialog, and the sheet must not drift while the user configures it.
+  const openPrintSheet = async (mode: OpsPrintMode) => {
+    const exceptions = await loadFullExceptions();
+    if (!exceptions) return;
+    const stamp = nowISO();
+    setGeneratedAt(stamp);
+    setPrintSheet({
+      mode,
+      exceptions,
+      battery: batteryReport,
+      tasks: taskReport,
+      scenarioName: activeSpec?.name ?? "Live scenario",
+      engineVersion,
+      simDuration: simTime,
+      generatedAt: stamp,
+    });
   };
 
-  const printSummary = useMemo(() => (printRows ? summarizeExceptions(printRows) : []), [printRows]);
+  const printSummary = useMemo(() => (printSheet ? summarizeExceptions(printSheet.exceptions) : []), [printSheet]);
   const printChrono = useMemo(
-    () => (printRows ? [...printRows].sort((a, b) => a.timestamp - b.timestamp) : []),
-    [printRows]
+    () => (printSheet ? [...printSheet.exceptions].sort((a, b) => a.timestamp - b.timestamp) : []),
+    [printSheet]
   );
 
   // CSV builders take the generation stamp at call time so downloads are
@@ -415,6 +443,14 @@ export default function ReportsView() {
                 </button>
               ))}
             </div>
+            <button
+              onClick={() => openPrintSheet("full")}
+              disabled={logLoading}
+              title="Print / save the full operations report as PDF"
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-line bg-white/60 text-xs font-medium text-ink-soft hover:text-ink hover:bg-slate-100 transition-colors disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
+            >
+              <Printer className="w-3.5 h-3.5" /> Print report
+            </button>
             <GlowButton onClick={exportAll} className="px-3 py-2 text-xs font-medium">
               <Download className="w-3.5 h-3.5" /> Export All
             </GlowButton>
@@ -449,7 +485,7 @@ export default function ReportsView() {
                 <Download className="w-3.5 h-3.5" />
               </button>
               <button
-                onClick={printExceptions}
+                onClick={() => openPrintSheet("exceptions")}
                 disabled={logLoading}
                 title="Print / save full-run exceptions as PDF"
                 aria-label="Print full-run exception report"
@@ -589,18 +625,99 @@ export default function ReportsView() {
 
       {/* Print-only sheet — hidden on screen; the @media print rules in
           index.css hide the app and show only this. */}
-      {printRows && (
+      {printSheet && (
         <div className="print-sheet">
           <div className="text-[10px] font-mono uppercase tracking-[0.2em] text-neutral-500">
-            HarborFlow · Exceptions Report
+            HarborFlow · {printSheet.mode === "full" ? "Full Operations Report" : "Exceptions Report"}
           </div>
-          <h1 className="mt-1 text-xl font-bold">What went wrong — entire run</h1>
+          <h1 className="mt-1 text-xl font-bold">
+            {printSheet.mode === "full" ? "Operations post-run report" : "What went wrong — entire run"}
+          </h1>
           <div className="mt-1 text-[11px] font-mono text-neutral-600">
-            {activeSpec?.name ?? "Live scenario"} · engine {engineVersion || "—"} · sim duration{" "}
-            {formatSimClock(simTime)} · generated {generatedAt}
+            {printSheet.scenarioName} · engine {printSheet.engineVersion || "—"} · sim duration{" "}
+            {formatSimClock(printSheet.simDuration)} · generated {printSheet.generatedAt}
           </div>
 
-          <table className="mt-5 w-full border-collapse text-[11px]">
+          {printSheet.mode === "full" && (
+            <>
+              {/* ---- Fleet snapshot ---- */}
+              <div className="mt-6 text-[10px] font-mono uppercase tracking-[0.14em] text-neutral-500">
+                Fleet snapshot
+              </div>
+              <table className="mt-1 w-full border-collapse text-[11px]">
+                <thead>
+                  <tr>
+                    {["Fleet size", "Avg battery", "Charging / routing", `Low (≤${Math.round(lowThreshold)}%)`, "Stations busy"].map((h) => (
+                      <th key={h} className="border border-neutral-300 bg-neutral-100 px-2 py-1 text-left">{h}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td className="border border-neutral-300 px-2 py-1 tabular-nums">{printSheet.battery.total}</td>
+                    <td className="border border-neutral-300 px-2 py-1 tabular-nums">{printSheet.battery.avgBattery.toFixed(1)}%</td>
+                    <td className="border border-neutral-300 px-2 py-1 tabular-nums">{printSheet.battery.charging} / {printSheet.battery.routing}</td>
+                    <td className="border border-neutral-300 px-2 py-1 tabular-nums">{printSheet.battery.low}</td>
+                    <td className="border border-neutral-300 px-2 py-1 tabular-nums">
+                      {printSheet.battery.stations.filter((s) => s.busy).length}/{printSheet.battery.stations.length}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+
+              <table className="mt-2 w-full border-collapse text-[10px]">
+                <thead>
+                  <tr>
+                    {["AGV", "Battery %", "Status", "Charging state", "Destination"].map((h) => (
+                      <th key={h} className="border border-neutral-300 bg-neutral-100 px-1.5 py-1 text-left">{h}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {printSheet.battery.rows.map((r) => (
+                    <tr key={r.id}>
+                      <td className="border border-neutral-300 px-1.5 py-0.5 font-medium">{r.id}</td>
+                      <td className="border border-neutral-300 px-1.5 py-0.5 tabular-nums">{r.battery.toFixed(1)}</td>
+                      <td className="border border-neutral-300 px-1.5 py-0.5 capitalize">{r.status.replace("_", " ")}</td>
+                      <td className="border border-neutral-300 px-1.5 py-0.5">{r.charging_state.replace(/_/g, " ")}</td>
+                      <td className="border border-neutral-300 px-1.5 py-0.5">{r.destination}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+
+              {/* ---- Task fulfillment ---- */}
+              <div className="mt-6 text-[10px] font-mono uppercase tracking-[0.14em] text-neutral-500">
+                Task fulfillment
+              </div>
+              <table className="mt-1 w-full border-collapse text-[11px]">
+                <thead>
+                  <tr>
+                    {["Total", "Pending", "Active", "Completed", "Completion progress", "Avg duration", "p95 latency", "Throughput", "Cost / move"].map((h) => (
+                      <th key={h} className="border border-neutral-300 bg-neutral-100 px-2 py-1 text-left">{h}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td className="border border-neutral-300 px-2 py-1 tabular-nums">{printSheet.tasks.total}</td>
+                    <td className="border border-neutral-300 px-2 py-1 tabular-nums">{printSheet.tasks.pending}</td>
+                    <td className="border border-neutral-300 px-2 py-1 tabular-nums">{printSheet.tasks.active}</td>
+                    <td className="border border-neutral-300 px-2 py-1 tabular-nums">{printSheet.tasks.completed}</td>
+                    <td className="border border-neutral-300 px-2 py-1 tabular-nums">{printSheet.tasks.completionRate}%</td>
+                    <td className="border border-neutral-300 px-2 py-1 tabular-nums">{printSheet.tasks.avgMinutes !== null ? `${printSheet.tasks.avgMinutes.toFixed(1)}m` : "—"}</td>
+                    <td className="border border-neutral-300 px-2 py-1 tabular-nums">{kpis ? fmtDur(kpis.p95_task_latency_s) : "—"}</td>
+                    <td className="border border-neutral-300 px-2 py-1 tabular-nums">{kpis ? `${kpis.moves_per_hour.toFixed(1)}/hr` : "—"}</td>
+                    <td className="border border-neutral-300 px-2 py-1 tabular-nums">{kpis ? `$${kpis.cost_per_move.toFixed(3)}` : "—"}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </>
+          )}
+
+          {/* ---- Exceptions ---- */}
+          <div className="mt-6 text-[10px] font-mono uppercase tracking-[0.14em] text-neutral-500">Exceptions</div>
+          <table className="mt-1 w-full border-collapse text-[11px]">
             <thead>
               <tr>
                 {["Type", "Count", "First seen", "Last seen", "AGVs affected"].map((h) => (
