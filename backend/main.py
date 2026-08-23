@@ -21,6 +21,7 @@ from .auth import AUTH_REQUIRED, ADMIN_USER, create_token, verify_password, veri
 from .simulation import Simulation
 from .ai_assistant import AIAssistant
 from .scenarios import (
+    ENGINE_VERSION,
     ScenarioSpec,
     ScenarioStore,
     ScenarioPlanner,
@@ -45,6 +46,13 @@ simulation_speed = 1.0
 # The ScenarioSpec dict currently driving the live simulation (None until the
 # user applies a scenario from the Simulation page).
 active_spec: dict | None = None
+# Signature of the last graph payload broadcast; the graph is static except for
+# congestion counts, so it is only re-sent when those change.
+_last_graph_sig: tuple | None = None
+
+
+def graph_signature(graph: dict) -> tuple:
+    return tuple((e["n1"], e["n2"], e["congestion"]) for e in graph.get("edges", []))
 
 
 async def broadcast(data: dict) -> None:
@@ -69,6 +77,7 @@ def get_sim_state() -> dict:
         "sim_time": round(simulation.sim_time, 1),
         "spec": active_spec,
         "speed": simulation_speed,
+        "engine_version": ENGINE_VERSION,
     }
 
 
@@ -76,24 +85,34 @@ def get_sim_state() -> dict:
 # Simulation loop
 # ---------------------------------------------------------------------------
 async def simulation_loop() -> None:
-    global simulation_running
+    global simulation_running, _last_graph_sig
     simulation_running = True
     tick_count = 0
     while simulation_running:
         try:
             simulation.tick(dt=0.1 * simulation_speed)
 
-            # Broadcast state
-            await broadcast({
+            # Broadcast state. The graph is only included when its congestion
+            # signature changes — it is otherwise static and resending it at
+            # 10 Hz churns every client for nothing.
+            graph = simulation.graph.to_dict()
+            sig = graph_signature(graph)
+            include_graph = sig != _last_graph_sig
+            if include_graph:
+                _last_graph_sig = sig
+
+            payload = {
                 "type": "state_update",
                 "fleet": get_fleet_state(),
-                "graph": simulation.graph.to_dict(),
                 "events": simulation.event_log[-20:],
                 "tasks": simulation.task_mgr.to_dict(),
                 "kpis": simulation.kpis(),
                 "sim_time": round(simulation.sim_time, 1),
                 "spec": active_spec,
-            })
+            }
+            if include_graph:
+                payload["graph"] = graph
+            await broadcast(payload)
             tick_count += 1
         except asyncio.CancelledError:
             raise
@@ -126,7 +145,9 @@ app = FastAPI(title="HarborFlow", version="0.1.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    # Auth uses Bearer headers, not cookies — credentials mode is neither
+    # needed nor spec-compatible with a wildcard origin.
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -217,7 +238,14 @@ def get_tasks():
 def create_task(body: dict):
     pickup = body.get("pickup_node", "M-0")
     dropoff = body.get("dropoff_node", "S-9")
-    priority = TaskPriority(body.get("priority", "normal"))
+    if pickup not in simulation.graph.nodes:
+        return JSONResponse({"error": f"Unknown pickup node: {pickup}"}, status_code=400)
+    if dropoff not in simulation.graph.nodes:
+        return JSONResponse({"error": f"Unknown dropoff node: {dropoff}"}, status_code=400)
+    try:
+        priority = TaskPriority(body.get("priority", "normal"))
+    except ValueError:
+        return JSONResponse({"error": f"Invalid priority: {body.get('priority')}"}, status_code=400)
     task = simulation.task_mgr.create_task(pickup, dropoff, priority)
     simulation.log_event("task_created", f"New task {task.id}: {pickup} → {dropoff}", "info")
     return task.to_dict()
@@ -240,12 +268,12 @@ def assign_task(task_id: str, body: dict):
 
 
 @app.post("/api/agv/{agv_id}/replan")
-def replan_agv(agv_id: str, body: dict = {}):
+def replan_agv(agv_id: str, body: dict | None = None):
     agv = simulation.fleet.get_agv(agv_id)
     if agv is None:
         return {"error": "AGV not found"}
 
-    force_charge = body.get("force_charge", False) if body else False
+    force_charge = bool(body.get("force_charge", False)) if isinstance(body, dict) else False
     if force_charge:
         best = simulation.fleet.route_to_charge(agv_id)
         if best and best.path:
@@ -263,7 +291,8 @@ def replan_agv(agv_id: str, body: dict = {}):
 
 @app.get("/api/events")
 def get_events(limit: int = 50):
-    return {"events": simulation.event_log[-limit:]}
+    limit = max(0, min(limit, 500))
+    return {"events": simulation.event_log[-limit:] if limit else []}
 
 
 def _path_result(result) -> dict:
@@ -279,11 +308,15 @@ def _path_result(result) -> dict:
 
 @app.get("/api/path/astar")
 def find_path_astar(start: str, goal: str):
+    if start not in simulation.graph.nodes or goal not in simulation.graph.nodes:
+        return JSONResponse({"error": "Unknown start or goal node"}, status_code=400)
     return _path_result(simulation.graph.astar(start, goal))
 
 
 @app.get("/api/path/dijkstra")
 def find_path_dijkstra(start: str, goal: str):
+    if start not in simulation.graph.nodes or goal not in simulation.graph.nodes:
+        return JSONResponse({"error": "Unknown start or goal node"}, status_code=400)
     return _path_result(simulation.graph.dijkstra(start, goal))
 
 
@@ -332,7 +365,9 @@ def update_settings(body: dict):
     if "stuck_threshold_s" in body:
         simulation.anomaly_detector.stuck_threshold_s = body["stuck_threshold_s"]
     if "simulation_speed" in body:
-        simulation_speed = max(0.25, min(5.0, float(body["simulation_speed"])))
+        # 0 is allowed — it's how the UI's global pause button freezes the
+        # tick loop (dt * 0 = no advancement). Everything else clamps to 0.25–5.
+        simulation_speed = max(0.0, min(5.0, float(body["simulation_speed"])))
     return {"status": "ok"}
 
 
@@ -363,6 +398,10 @@ def configure_live_sim(body: dict):
 
     new_sim = Simulation(spec_to_config(spec))
     new_sim.start()
+    # Carry runtime settings (Settings page) across the rebuild so they
+    # survive a scenario being applied to the live sim.
+    new_sim.anomaly_detector.low_battery_threshold = simulation.anomaly_detector.low_battery_threshold
+    new_sim.anomaly_detector.stuck_threshold_s = simulation.anomaly_detector.stuck_threshold_s
     simulation = new_sim
     active_spec = spec.model_dump()
     planner.live = simulation
@@ -503,12 +542,14 @@ def export_scenario(sid: str):
 # ---------------------------------------------------------------------------
 @app.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket):
+    await ws.accept()
     if AUTH_REQUIRED:
         token = ws.query_params.get("token", "")
         if verify_token(token) is None:
+            # Accept first so the client actually receives the 4401 close
+            # frame (closing before accept sends a bare handshake rejection).
             await ws.close(code=4401)
             return
-    await ws.accept()
     connected_clients.add(ws)
     try:
         # Send initial state
@@ -566,7 +607,8 @@ if FRONTEND_DIST.exists() and (FRONTEND_DIST / "assets").exists():
         ):
             return JSONResponse({"error": "Not Found"}, status_code=404)
 
-        candidate = FRONTEND_DIST / full_path
-        if full_path and candidate.is_file():
+        candidate = (FRONTEND_DIST / full_path).resolve()
+        # Containment check: reject traversal like /../../backend/auth.py
+        if full_path and candidate.is_file() and str(candidate).startswith(str(FRONTEND_DIST.resolve()) + "/"):
             return FileResponse(candidate)
         return FileResponse(FRONTEND_DIST / "index.html")

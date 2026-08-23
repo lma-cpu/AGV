@@ -46,7 +46,9 @@ class SimConfig:
     task_mode: str = "arrival"  # none | list | arrival
     task_list: list[tuple[str, str]] = field(default_factory=list)
     task_arrival_rate: float = 1.0  # tasks per sim-minute (schema compat; generation is demand-driven)
-    task_count: int = 12
+    # Total task cap. 0 = unlimited (live app keeps the port busy forever);
+    # scenario specs always pass an explicit finite cap so runs stay deterministic.
+    task_count: int = 0
     stall_detect_s: float = 300.0
     seed: Optional[int] = None
     # Cost / KPI knobs (mirrors the what-if planner's ScenarioSpec)
@@ -109,6 +111,10 @@ class Simulation:
         # Rolling fleet-state samples for utilization / queue KPIs
         self._kpi_samples: list[dict] = []
         self._next_kpi_sample_t = 0.0
+        # Sorted task-latency cache, rebuilt only when a task completes (the
+        # completed list only ever grows), so kpis() stays O(1) between events.
+        self._latencies_sorted: list[float] = []
+        self._latencies_len = -1
         self.kpi_sample_interval_s = cfg.kpi_sample_interval_s
         self.agv_cost_per_hour = cfg.agv_cost_per_hour
         self.energy_cost_per_battery_pct = cfg.energy_cost_per_battery_pct
@@ -121,9 +127,9 @@ class Simulation:
     # ------------------------------------------------------------------
     def _create_tasks(self, pairs: list[tuple[str, str]]) -> None:
         for pickup, dropoff in pairs:
-            self.task_mgr.create_task(pickup, dropoff, TaskPriority.NORMAL)
+            task = self.task_mgr.create_task(pickup, dropoff, TaskPriority.NORMAL)
             self._tasks_created += 1
-            self.log_event("task_created", f"New task {self.task_mgr._counter:04d}: {pickup} → {dropoff}", "info")
+            self.log_event("task_created", f"New task {task.id}: {pickup} → {dropoff}", "info")
 
     def _maybe_generate_tasks(self) -> None:
         """Demand-driven generation: keep every idle AGV fed.
@@ -135,7 +141,7 @@ class Simulation:
         """
         if self.task_mode != "arrival":
             return
-        if self._tasks_created >= self.config.task_count:
+        if self.config.task_count > 0 and self._tasks_created >= self.config.task_count:
             return
         idle = [a for a in self.fleet.get_all_agvs() if not a.is_crane and a.status == AGVStatus.IDLE]
         if not idle:
@@ -144,7 +150,7 @@ class Simulation:
         if deficit <= 0:
             return
         for _ in range(deficit):
-            if self._tasks_created >= self.config.task_count:
+            if self.config.task_count > 0 and self._tasks_created >= self.config.task_count:
                 break
             pickup = self.rng.choice(PICKUP_NODES)
             dropoff = self.rng.choice(DROPOFF_NODES)
@@ -230,8 +236,11 @@ class Simulation:
                         self._rr_index = (self._rr_index + 1) % len(ordered)
                     assigned = True
                     break
+            # Move on to the next task even if this one found no path —
+            # breaking here would starve every later (assignable) task
+            # behind one bad pickup node.
             if not assigned:
-                break
+                continue
 
     def _assign_via_prolog(self, pending_tasks) -> None:
         """Dispatch pending tasks through the SWI-Prolog knowledge base.
@@ -364,7 +373,12 @@ class Simulation:
         sim_hours = max(self.sim_time / 3600.0, 1e-9)
         moves_per_hour = len(completed) / sim_hours
 
-        latencies = sorted(t.completed_at - t.created_at for t in completed if t.completed_at is not None)
+        if len(completed) != self._latencies_len:
+            self._latencies_sorted = sorted(
+                t.completed_at - t.created_at for t in completed if t.completed_at is not None
+            )
+            self._latencies_len = len(completed)
+        latencies = self._latencies_sorted
 
         samples = self._kpi_samples
         total_agvs = max(len([a for a in self.fleet.agvs.values() if not a.is_crane]), 1)
@@ -420,7 +434,7 @@ class Simulation:
                 departed = self._depleted_at.pop(towed, None)
                 if departed is not None:
                     self._rescue_recoveries.append(self.sim_time - departed)
-            elif ev["type"] == "info" and "arrived" in ev["message"] and "charging" in ev["message"]:
+            elif ev["type"] == "charging_started":
                 self._charging_sessions += 1
 
             if ev["type"] == "task_paused_low_battery" and ev.get("task_id") and ev.get("agv_id"):

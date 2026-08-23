@@ -284,7 +284,7 @@ Thresholds are configurable at runtime via `PUT /api/settings`.
 | `reservation_margin_s` / `congestion_sensitivity` | 6.0 / 0.15 | routing params |
 | `closed_edges` | `[]` | roads to close at build time |
 | `assignment_policy` | `first_idle` | `first_idle`\|`nearest`\|`highest_battery`\|`round_robin`\|`prolog` |
-| `task_mode` / `task_list` / `task_arrival_rate` / `task_count` | `arrival` / `[]` / 1.0 / 12 | `none`\|`list`\|`arrival` — `arrival` generates tasks on demand while AGVs are idle (see `_maybe_generate_tasks`); `task_arrival_rate` is accepted for spec compatibility |
+| `task_mode` / `task_list` / `task_arrival_rate` / `task_count` | `arrival` / `[]` / 1.0 / 0 (unlimited) | `none`\|`list`\|`arrival` — `arrival` generates tasks on demand while AGVs are idle (see `_maybe_generate_tasks`); `task_count` caps total tasks (`0` = unlimited for the live app; scenario specs always pass a finite cap) |
 | `stall_detect_s` | 300.0 | stall termination window (planner) |
 | `seed` | `None` | seeded RNG for determinism |
 | `agv_cost_per_hour` / `energy_cost_per_battery_pct` | 25.0 / 0.05 | cost KPIs |
@@ -296,7 +296,7 @@ Constants: `PICKUP_NODES = ["QC-1","QC-2","QC-3","Gate"]`, `DROPOFF_NODES = ["a-
 
 - `__init__` — builds graph (applies `closed_edges`), fleet, task manager and anomaly detector sharing the sim clock (`self._clock = lambda: self.fleet.sim_time`). Pre-creates list tasks. Seed → `random.Random(seed)`.
 - `_create_tasks(pairs)` — bulk create + log.
-- `_maybe_generate_tasks()` — demand-driven generation: while idle AGVs outnumber pending tasks, creates enough new tasks (distinct pickup/dropoff from the node constants) so no idle AGV waits for work; capped by `task_count` so runs stay finite.
+ - `_maybe_generate_tasks()` — demand-driven generation: while idle AGVs outnumber pending tasks, creates enough new tasks (distinct pickup/dropoff from the node constants) so no idle AGV waits for work; capped by `task_count` when it is > 0 so what-if runs stay finite (the live app leaves it unlimited).
 - `log_event(type, message, severity, agv_id)` — appends `{id (uuid8), type, message, severity, agv_id, timestamp}`; ring-buffer capped at 500.
 - `assign_task_to_agv(task_id, agv_id, source)` — assigns via `TaskManager`, plans via `fleet.assign_task`, requeues if no path; returns task + path + cost + planning stats; logs `task_assigned`.
 - `_ordered_idle_agvs(pickup_node)` — policy-aware ordering (`nearest` sorts by squared distance, `highest_battery` by battery desc, others keep insertion order).
@@ -528,7 +528,7 @@ Endpoint: `ws://localhost:8000/ws` (token query param required when auth is on).
 **Server → client:**
 
 - `initial_state` — sent on connect: `{fleet, graph, events, tasks, kpis, sim_time, spec}`.
-- `state_update` — sent ~10×/s: `{fleet, graph, events(last 20), tasks, kpis, sim_time, spec}`.
+- `state_update` — sent ~10×/s: `{fleet, events(last 20), tasks, kpis, sim_time, spec}`; the `graph` key is included only when its congestion signature changes (clients keep the last one otherwise).
 - `pong` — in reply to a client `ping`.
 
 **Client → server:**

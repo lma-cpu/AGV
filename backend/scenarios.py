@@ -27,12 +27,6 @@ from .simulation import Simulation, SimConfig
 
 ENGINE_VERSION = "1.0.0"
 
-from .graph import PortGraph
-from .agv import AGVStatus
-from .simulation import Simulation, SimConfig
-
-ENGINE_VERSION = "1.0.0"
-
 VALID_ALGORITHMS = ("astar", "dijkstra")
 VALID_POLICIES = ("first_idle", "nearest", "highest_battery", "round_robin", "prolog")
 VALID_TASK_MODES = ("list", "arrival")
@@ -42,7 +36,8 @@ TERMINATION_REASONS = ("all_completed", "time_cap", "stalled")
 class ScenarioSpec(BaseModel):
     """A single parameterization of a what-if run. All fields are plan knobs."""
 
-    model_config = ConfigDict(extra="forbid")
+    # validate_assignment so sweep()/setattr() re-validates bounds and types
+    model_config = ConfigDict(extra="forbid", validate_assignment=True)
 
     name: str = "Untitled scenario"
     fleet_size: int = Field(default=8, ge=1, le=40)
@@ -630,7 +625,8 @@ class ScenarioPlanner:
         if live is None:
             return defaults
         cfg = live.config
-        station_ids = [s for s in live.graph.nodes if live.graph.nodes[s].node_type == "charging"]
+        # Respect the enabled-station filter, not just every charging node.
+        station_ids = live.fleet.charging_stations()
         data = defaults.model_dump()
         data.update({
             "fleet_size": sum(1 for a in live.fleet.agvs.values() if not a.is_crane),
@@ -652,7 +648,8 @@ class ScenarioPlanner:
         elif cfg.task_mode == "arrival":
             data["task_mode"] = "arrival"
             data["task_arrival_rate"] = max(cfg.task_arrival_rate, 0.01)
-            data["task_count"] = cfg.task_count
+            # Live sim runs unlimited (task_count=0); specs need a finite cap.
+            data["task_count"] = cfg.task_count if cfg.task_count > 0 else defaults.task_count
         return ScenarioSpec.model_validate(data)
 
 

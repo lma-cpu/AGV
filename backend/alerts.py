@@ -24,6 +24,11 @@ class AnomalyDetector:
         self.stuck_threshold_s: float = 10.0
         self.reroute_threshold: int = 3
         self.reroute_counts: dict[str, int] = {}
+        # Each event must be counted once: the detector re-scans the same
+        # rolling log window every few seconds, and its own anomalies contain
+        # the word "rerout…" too (feedback loop without these guards).
+        self._seen_event_ids: set[str] = set()
+        self._thrash_last_fired: dict[str, float] = {}
 
     def check(self, agvs: list[dict], events: list[dict]) -> list[Anomaly]:
         anomalies: list[Anomaly] = []
@@ -69,13 +74,28 @@ class AnomalyDetector:
             elif agv_id in self.last_positions:
                 del self.last_positions[agv_id]
 
-        # Check for reroute thrashing from events
+        # Check for reroute thrashing from events (deduped by event id)
         for event in events:
-            if "reroute" in event.get("message", "").lower() or "conflict" in event.get("message", "").lower():
+            ev_id = event.get("id", "")
+            if not ev_id:
+                continue
+            if ev_id in self._seen_event_ids:
+                continue
+            self._seen_event_ids.add(ev_id)
+            etype = str(event.get("type", ""))
+            if etype.startswith("reroute_thrashing"):
+                continue  # never let our own anomalies feed back into the count
+            message = event.get("message", "").lower()
+            if "reroute" in message or "conflict" in message:
                 agv_id = event.get("agv_id", "")
                 if agv_id:
                     self.reroute_counts[agv_id] = self.reroute_counts.get(agv_id, 0) + 1
-                    if self.reroute_counts[agv_id] >= self.reroute_threshold:
+                    # Re-fire at most once per minute per AGV instead of every scan
+                    if (
+                        self.reroute_counts[agv_id] >= self.reroute_threshold
+                        and now - self._thrash_last_fired.get(agv_id, -1e9) >= 60.0
+                    ):
+                        self._thrash_last_fired[agv_id] = now
                         anomalies.append(Anomaly(
                             type="reroute_thrashing",
                             message=f"{agv_id} has been rerouted {self.reroute_counts[agv_id]} times — possible pathing issue",
@@ -83,6 +103,8 @@ class AnomalyDetector:
                             agv_id=agv_id,
                             detected_at=now,
                         ))
+        if len(self._seen_event_ids) > 5000:
+            self._seen_event_ids.clear()
 
         # Congestion check
         node_usage: dict[str, int] = {}

@@ -22,7 +22,10 @@ from pathlib import Path
 from typing import Optional
 
 KB_PATH = Path(__file__).parent / "prolog_kb" / "dispatch.pl"
-TIMEOUT_S = 5.0
+# Generous for a normal round (typically <200 ms) but bounded: dispatch() runs
+# synchronously inside the 10 Hz simulation loop, so a hung swipl must not
+# stall the whole app for long.
+TIMEOUT_S = 2.5
 
 _available: Optional[bool] = None
 
@@ -39,9 +42,9 @@ def _quote(atom: str) -> str:
 
 
 def _priority_int(priority) -> int:
-    """Task priority -> integer rank for Prolog ordering (low < normal < high)."""
+    """Task priority -> integer rank for Prolog ordering (low < normal < high < emergency)."""
     value = str(getattr(priority, "value", priority)).lower()
-    return {"low": 0, "normal": 1, "high": 2}.get(value, 1)
+    return {"low": 0, "normal": 1, "high": 2, "emergency": 3}.get(value, 1)
 
 
 def _build_program(

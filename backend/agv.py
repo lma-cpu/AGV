@@ -51,7 +51,6 @@ class AGV:
             "x": round(self.x, 1),
             "y": round(self.y, 1),
             "battery": round(self.battery, 1),
-            "battery_level": round(self.battery, 1),
             "speed": self.speed,
             "status": self.status.value,
             "is_crane": self.is_crane,
@@ -87,6 +86,7 @@ class FleetManager:
         self.agvs: dict[str, AGV] = {}
         # node_id -> [(start_t, end_t, agv_id)] in simulation seconds
         self.reservation_table: dict[str, list[tuple[float, float, str]]] = {}
+        self._congested_edges: set[tuple[str, str]] = set()
         self.sim_time: float = 0.0
         self.pixels_per_sec = 3.0
         self.battery_drain_rate_per_sec = battery_drain_rate
@@ -159,6 +159,11 @@ class FleetManager:
                 for i in range(agv.path_index, len(agv.path) - 1):
                     key = (agv.path[i], agv.path[i + 1])
                     edge_counts[key] = edge_counts.get(key, 0) + 1
+        # Clear congestion from edges AGVs have left before applying new counts;
+        # otherwise stale counts accumulate forever and skew routing.
+        for key in self._congested_edges - edge_counts.keys():
+            self.graph.set_congestion(key[0], key[1], 0)
+        self._congested_edges = set(edge_counts)
         for (n1, n2), count in edge_counts.items():
             self.graph.set_congestion(n1, n2, count)
 
@@ -233,7 +238,7 @@ class FleetManager:
             nodes_expanded=to_pickup.nodes_expanded + to_dropoff.nodes_expanded,
             planning_time_ms=to_pickup.planning_time_ms + to_dropoff.planning_time_ms,
             steps=to_pickup.steps + to_dropoff.steps,
-            algorithm="A*",
+            algorithm="A*" if self.search_algorithm == "astar" else "Dijkstra",
         )
 
     def charging_stations(self) -> list[str]:
@@ -687,7 +692,7 @@ class FleetManager:
                             if agv.charge_target:
                                 agv.status = AGVStatus.CHARGING
                                 events.append({
-                                    "type": "info",
+                                    "type": "charging_started",
                                     "message": f"{agv.id} arrived at {agv.destination}, charging",
                                     "severity": "info",
                                     "agv_id": agv.id,
