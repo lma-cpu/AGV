@@ -459,7 +459,7 @@ export default function ReportsView() {
               onClick={() => openPrintSheet("full")}
               disabled={logLoading}
               title="Print / save the full operations report as PDF"
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-line bg-white/60 text-xs font-medium text-ink-soft hover:text-ink hover:bg-slate-100 transition-colors disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-500/10 border border-line/60 text-xs font-medium text-ink-soft hover:text-ink hover:bg-slate-500/20 transition-colors disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
             >
               <Printer className="w-3.5 h-3.5" /> Print report
             </button>
