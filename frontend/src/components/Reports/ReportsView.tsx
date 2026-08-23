@@ -7,12 +7,11 @@ import {
   Download,
   LifeBuoy,
   OctagonX,
-  Receipt,
   Repeat,
   X,
 } from "lucide-react";
 import { useStore } from "../../stores/useStore";
-import { Card, CardLabel, CardTitle, PageHeader, StatusBadge, ProgressBar, GlowButton } from "../ui/ui";
+import { Card, CardLabel, CardTitle, PageHeader, StatusBadge, ProgressBar, GlowButton, MiniStat } from "../ui/ui";
 import { formatUtc } from "../../helpers/time";
 import { focusEventTarget } from "../../helpers/events";
 import { DEFAULT_LOW_BATTERY_THRESHOLD } from "../../helpers/battery";
@@ -333,28 +332,8 @@ export default function ReportsView() {
       {/* The old summary stat strip was removed — every number it showed was
           repeated verbatim by a report card directly beneath it. */}
 
-      {/* Cost + Exceptions row */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
-        <Card hover={false}>
-          <div className="flex items-center gap-2 mb-4">
-            <span className="flex w-8 h-8 items-center justify-center rounded-lg bg-accent-soft text-accent-strong">
-              <Receipt className="w-4 h-4" />
-            </span>
-            <div>
-              <CardLabel>Operating Economics</CardLabel>
-              <CardTitle className="mt-0.5">Cost & Energy</CardTitle>
-            </div>
-          </div>
-          <div className="grid grid-cols-3 gap-2">
-            <MiniStat label="Fleet cost" value={kpis ? `$${kpis.fleet_cost.toFixed(2)}` : "—"} />
-            <MiniStat label="Energy cost" value={kpis ? `$${kpis.energy_cost.toFixed(2)}` : "—"} />
-            <MiniStat label="Cost / move" value={kpis ? `$${kpis.cost_per_move.toFixed(3)}` : "—"} />
-          </div>
-          <p className="mt-2.5 text-[10px] font-mono text-ink-faint">
-            Cumulative since scenario start · configured rates live in Simulation → Costs.
-          </p>
-        </Card>
-
+      {/* Exceptions — cost & energy live on Analytics now */}
+      <div className="mb-4">
         <Card hover={false}>
           <div className="flex items-center justify-between mb-4">
             <div className="flex items-center gap-2">
@@ -494,15 +473,6 @@ export default function ReportsView() {
           tone="green"
         />
       </div>
-    </div>
-  );
-}
-
-function MiniStat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-xl bg-slate-500/10 border border-line/60 px-3 py-2">
-      <div className="text-[9px] font-mono uppercase tracking-wide text-ink-faint">{label}</div>
-      <div className="text-sm font-bold text-ink mt-0.5 tabular-nums">{value}</div>
     </div>
   );
 }

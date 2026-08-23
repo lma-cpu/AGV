@@ -263,6 +263,18 @@ export function Stat({
 }
 
 /* ------------------------------------------------------------------ */
+/* Compact stat tile for use inside larger cards                       */
+/* ------------------------------------------------------------------ */
+export function MiniStat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-xl bg-slate-500/10 border border-line/60 px-3 py-2">
+      <div className="text-[9px] font-mono uppercase tracking-wide text-ink-faint">{label}</div>
+      <div className="text-sm font-bold text-ink mt-0.5 tabular-nums">{value}</div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
 /* Scramble-in text (igloo-style heading reveal)                       */
 /* ------------------------------------------------------------------ */
 const SCRAMBLE_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*()<>/?";

@@ -1,13 +1,13 @@
 import { useMemo } from "react";
-import { Activity, BarChart3, Boxes, Clock, Network, Truck, Zap } from "lucide-react";
+import { Activity, BarChart3, Boxes, Clock, Network, Receipt, Truck, Zap } from "lucide-react";
 import { useStore } from "../../stores/useStore";
-import { Card, CardLabel, CardTitle, PageHeader, StatusBadge, ProgressBar, Stat, Skeleton } from "../ui/ui";
+import { Card, CardLabel, CardTitle, PageHeader, StatusBadge, ProgressBar, Stat, Skeleton, MiniStat } from "../ui/ui";
 import { Donut, AreaChart, Bars } from "../dashboard/charts";
 import { isChargingOrRouting } from "../../helpers/battery";
 import { activeCount, agvsOnly, cranesOnly } from "../../helpers/fleet";
 
 export default function AnalyticsView() {
-  const { fleet, graph, tasks, events, simTime } = useStore();
+  const { fleet, graph, tasks, events, simTime, kpis } = useStore();
   // Same pre-first-push gate as the Dashboard — Analytics otherwise renders
   // a screen of zeros that snaps to values when the WS lands.
   const ready = fleet.length > 0 && graph.nodes.length > 0;
@@ -259,6 +259,28 @@ export default function AnalyticsView() {
             </div>
             <Boxes className="w-6 h-6 text-white/50" />
           </div>
+        </Card>
+
+        {/* Operating economics — moved here from Reports: cost data belongs
+            beside utilization, not next to CSV downloads. */}
+        <Card className="xl:col-span-6 col-span-2" hover={false}>
+          <div className="flex items-center gap-2 mb-4">
+            <span className="flex w-8 h-8 items-center justify-center rounded-lg bg-accent-soft text-accent-strong">
+              <Receipt className="w-4 h-4" />
+            </span>
+            <div>
+              <CardLabel>Economics</CardLabel>
+              <CardTitle className="mt-0.5">Cost & Energy</CardTitle>
+            </div>
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            <MiniStat label="Fleet cost" value={kpis ? `$${kpis.fleet_cost.toFixed(2)}` : "—"} />
+            <MiniStat label="Energy cost" value={kpis ? `$${kpis.energy_cost.toFixed(2)}` : "—"} />
+            <MiniStat label="Cost / move" value={kpis ? `$${kpis.cost_per_move.toFixed(3)}` : "—"} />
+          </div>
+          <p className="mt-2.5 text-[10px] font-mono text-ink-faint">
+            Cumulative since scenario start · rates configurable in Simulation → Costs.
+          </p>
         </Card>
       </div>
       </>
