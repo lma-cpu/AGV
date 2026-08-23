@@ -22,9 +22,7 @@ export default function YardView() {
   return (
     <div className="w-[min(1240px,100%-2rem)] mx-auto pb-8">
       <PageHeader
-        eyebrow="Operations"
         title="Operations"
-        subtitle="Interactive yard map with A*, Dijkstra comparison, congestion and live AGV routing"
         right={
           <div className="flex items-center gap-2">
             <StatusBadge label="live telemetry" tone="green" />

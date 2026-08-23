@@ -151,9 +151,7 @@ export default function SimulationView() {
   return (
     <div className="w-[min(1280px,100%-2rem)] mx-auto pb-8">
       <PageHeader
-        eyebrow="Scenario-driven whole-app simulation"
         title="Simulation"
-        subtitle="Tune the scenario and the entire app — maps, fleet, tasks and KPIs — reconfigures live"
         right={
           <div className="flex items-center gap-2">
             <span className="flex items-center gap-1.5 text-[10px] font-mono text-emerald-600">

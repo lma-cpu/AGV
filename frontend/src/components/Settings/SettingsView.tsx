@@ -77,9 +77,7 @@ export default function SettingsView() {
   return (
     <div className="w-[min(900px,100%-2rem)] mx-auto pb-8">
       <PageHeader
-        eyebrow="Configuration"
         title="Settings"
-        subtitle="System-wide preferences for operational thresholds"
         right={
           <StatusBadge
             label={saved ? "saved" : dirty ? "unsaved" : loading ? "loading" : "synced"}

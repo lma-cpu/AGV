@@ -78,9 +78,7 @@ export default function FleetView() {
   return (
     <div className="w-[min(1240px,100%-2rem)] mx-auto pb-8">
       <PageHeader
-        eyebrow="Fleet Operations"
-        title="Fleet Management"
-        subtitle={`${agvFleet.length} automated guided vehicles · ${cranes.length} cranes · live telemetry`}
+        title="Fleet"
         right={<StatusBadge label={`${agvMoving} moving`} tone="accent" />}
       />
 

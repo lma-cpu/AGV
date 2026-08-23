@@ -298,9 +298,7 @@ export default function ReportsView() {
   return (
     <div className="w-[min(1240px,100%-2rem)] mx-auto pb-8">
       <PageHeader
-        eyebrow="Documents & Exports"
         title="Reports"
-        subtitle="Summaries of fleet operations for the selected simulation window"
         right={
           <div className="flex flex-wrap items-center gap-2">
             {/* Sim-time window selector — drives task metrics + exceptions */}

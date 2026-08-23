@@ -88,9 +88,7 @@ export default function AnalyticsView() {
   return (
     <div className="w-[min(1240px,100%-2rem)] mx-auto pb-8">
       <PageHeader
-        eyebrow="Performance Analytics"
         title="Analytics"
-        subtitle="Fleet utilization, battery distribution and network load"
         right={
           <div className="flex items-center gap-2">
             <StatusBadge label={`${agvCount} AGVs · ${craneCount} cranes`} tone="blue" />

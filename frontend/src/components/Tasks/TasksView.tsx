@@ -134,11 +134,7 @@ export default function TasksView() {
 
   return (
     <div className="w-[min(1240px,100%-2rem)] mx-auto pb-8">
-      <PageHeader
-        eyebrow="Task Dispatch"
-        title="Tasks"
-        subtitle="Create transport jobs, assign AGVs and track completion"
-      />
+      <PageHeader title="Tasks" />
 
       {/* KPI strip */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
