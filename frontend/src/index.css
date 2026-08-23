@@ -278,7 +278,9 @@ body {
 }
 
 /* Print report — on screen the sheet is hidden; when printing, everything
-   else is masked and only the sheet renders. */
+   else is masked and only the sheet renders. Brand colors are hardcoded
+   (light-theme values) because the html.dark token overrides would otherwise
+   leak into the printed page. */
 .print-sheet {
   display: none;
 }
@@ -291,11 +293,15 @@ body {
     position: absolute;
     inset: 0;
     background: #fff;
-    color: #111;
+    color: #0f172a;
     padding: 28px;
   }
   .print-sheet,
   .print-sheet * {
     visibility: visible;
+    /* Browsers drop background fills when printing unless forced — without
+       this the table headers and brand band render as bare white. */
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
 }
