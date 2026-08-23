@@ -447,7 +447,7 @@ export default function ReportsView() {
                   title={w.seconds === null ? "Whole run" : `Last ${w.label} of simulation time`}
                   className={`px-2.5 py-1 rounded-lg text-[10px] font-mono transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 ${
                     winKey === w.key
-                      ? "bg-gradient-to-r from-indigo-500 to-violet-600 text-white shadow-[0_6px_16px_-8px_rgba(99,102,241,0.9)]"
+                      ? "bg-accent text-white"
                       : "text-ink-soft hover:text-ink"
                   }`}
                 >

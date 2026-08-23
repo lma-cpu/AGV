@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { AlertTriangle, Activity, ChevronDown, Truck } from "lucide-react";
 import { useStore } from "../../stores/useStore";
-import { Card, CardLabel, CardTitle, StatusBadge, ProgressBar, CountUp, ScrambleText, kpiTones, Skeleton } from "../ui/ui";
+import { Card, CardLabel, CardTitle, StatusBadge, ProgressBar, CountUp, kpiTones, Skeleton } from "../ui/ui";
 import { Donut, Bars } from "./charts";
 import HeroScene from "./HeroScene";
 import { batteryColor, isChargingOrRouting } from "../../helpers/battery";
@@ -245,16 +245,15 @@ export default function DashboardView() {
       {/* ------------------------------- HERO ------------------------------- */}
       <section
         className="relative w-full overflow-hidden"
-        style={{ height: "100dvh", minHeight: 420 }}
+        style={{ height: "calc(100dvh - 4rem)", minHeight: 420 }}
       >
-        <div className="absolute inset-0 bg-gradient-to-b from-canvas/40 via-transparent to-transparent pointer-events-none" />
         <div className="w-full h-full">
           <HeroScene />
         </div>
 
         {/* Floating KPI HUD strip */}
         {dataReady && (
-        <div className="absolute top-[88px] sm:top-24 left-1/2 -translate-x-1/2 z-20">
+        <div className="absolute top-4 left-1/2 -translate-x-1/2 z-20">
           <AnimatePresence initial={false}>
             {!kpiCollapsed ? (
               <motion.div
@@ -263,7 +262,7 @@ export default function DashboardView() {
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: -12, scale: 0.98 }}
                 transition={{ duration: 0.25 }}
-                className="flex items-center gap-0.5 px-1.5 py-1 sm:px-2 rounded-2xl border border-white/70 bg-white/75 shadow-[0_18px_44px_-22px_rgba(15,39,68,0.45)] backdrop-blur-xl"
+                className="flex items-center gap-0.5 px-1.5 py-1 sm:px-2 rounded-xl border border-line bg-white dark:bg-[#131a34]"
               >
                 <KpiStat
                   label="Active"
@@ -306,7 +305,7 @@ export default function DashboardView() {
                 onClick={() => setKpiCollapsed(false)}
                 title="Show KPI bar"
                 aria-label="Show KPI bar"
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border border-white/70 bg-white/75 shadow-lg backdrop-blur-xl text-[10px] font-mono text-ink-soft hover:text-ink transition-colors"
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border border-line bg-white dark:bg-[#131a34] text-[10px] font-mono text-ink-soft hover:text-ink transition-colors"
               >
                 <ChevronDown className="w-3.5 h-3.5 rotate-180" /> KPI
               </motion.button>
@@ -347,7 +346,7 @@ export default function DashboardView() {
         {dataReady ? (
         <section className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-12 gap-5">
         {/* Task Queue */}
-        <Card className="xl:col-span-4 col-span-2" tilt>
+        <Card className="xl:col-span-4 col-span-2">
           <div className="flex items-start justify-between">
             <div>
               <CardLabel>Task Queue</CardLabel>
@@ -375,7 +374,7 @@ export default function DashboardView() {
         </Card>
 
         {/* Battery Status */}
-        <Card className="xl:col-span-4 col-span-2" tilt>
+        <Card className="xl:col-span-4 col-span-2">
           <CardLabel>Battery Status</CardLabel>
           <CardTitle className="mt-1">
             <CountUp to={metrics.avgBattery} decimals={1} suffix="%" /> avg
@@ -403,7 +402,7 @@ export default function DashboardView() {
         </Card>
 
         {/* Charging Stations */}
-        <Card className="xl:col-span-4 col-span-2" tilt>
+        <Card className="xl:col-span-4 col-span-2">
           <CardLabel>Charging Stations</CardLabel>
           <CardTitle className="mt-1">{metrics.chargingStations} stations</CardTitle>
           <div className="mt-5 flex items-center gap-4">
@@ -431,7 +430,7 @@ export default function DashboardView() {
           <div className="flex items-center justify-between">
             <div>
               <CardLabel>Live Activity</CardLabel>
-              <CardTitle className="mt-1"><ScrambleText text="Event Stream" /></CardTitle>
+              <CardTitle className="mt-1">Event Stream</CardTitle>
             </div>
             <span className="flex items-center gap-1.5 text-[10px] font-mono text-emerald-600">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" /> live
@@ -520,7 +519,7 @@ export default function DashboardView() {
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <span className="p-1.5 rounded-lg bg-rose-50 text-rose-600"><AlertTriangle className="w-3.5 h-3.5" /></span>
-              <CardTitle><ScrambleText text="Alerts" /></CardTitle>
+              <CardTitle>Alerts</CardTitle>
             </div>
             <StatusBadge label={`${alertTotal} open`} tone={alertTotal > 0 ? "red" : "green"} />
           </div>

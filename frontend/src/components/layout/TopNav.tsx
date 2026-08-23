@@ -14,7 +14,7 @@ import {
   Settings,
   Sun,
   Moon,
-  Sparkles,
+  Bot,
   LogOut,
   Timer,
   Pause,
@@ -129,36 +129,20 @@ function NavItem({
   active: boolean;
   onClick: () => void;
 }) {
-  const [glow, setGlow] = useState({ x: 0, y: 0, on: false });
   return (
     <button
       onClick={onClick}
-      onMouseMove={(e) => {
-        const r = e.currentTarget.getBoundingClientRect();
-        setGlow({ x: e.clientX - r.left, y: e.clientY - r.top, on: true });
-      }}
-      onMouseLeave={() => setGlow((v) => ({ ...v, on: false }))}
       aria-current={active ? "page" : undefined}
       className={`relative flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 ${
         active ? "text-white" : "text-ink-soft hover:text-ink"
       }`}
     >
       {active && (
-        <>
-          <motion.span
-            layoutId="nav-pill"
-            className="absolute inset-0 rounded-lg bg-gradient-to-r from-indigo-500 to-violet-600 shadow-[0_10px_26px_-8px_rgba(99,102,241,0.85)]"
-            transition={{ type: "spring", stiffness: 400, damping: 32 }}
-          />
-          <span
-            aria-hidden
-            className="pointer-events-none absolute inset-0 rounded-lg transition-opacity duration-300"
-            style={{
-              opacity: glow.on ? 1 : 0,
-              background: `radial-gradient(120px circle at ${glow.x}px ${glow.y}px, rgba(255,255,255,0.3), transparent 60%)`,
-            }}
-          />
-        </>
+        <motion.span
+          layoutId="nav-pill"
+          className="absolute inset-0 rounded-lg bg-accent"
+          transition={{ type: "spring", stiffness: 400, damping: 32 }}
+        />
       )}
       <Icon className="relative z-10 w-3.5 h-3.5" />
       <span className="relative z-10">{label}</span>
@@ -258,14 +242,14 @@ export default function TopNav() {
   };
 
   return (
-    <div className="fixed top-4 left-0 right-0 z-40 mx-auto w-[min(1240px,calc(100%-2rem))]">
-      <div className="flex items-center gap-2 sm:gap-4 h-14 px-3 sm:px-4 rounded-2xl bg-white/80 backdrop-blur-xl border border-line shadow-[0_16px_44px_-20px_rgba(23,61,116,0.25)]">
+    <header className="fixed inset-x-0 top-0 z-40 h-14 border-b border-line bg-white dark:bg-[#131a34]">
+      <div className="mx-auto flex h-full w-[min(1240px,100%-2rem)] items-center gap-2 sm:gap-4 px-1">
         {/* Logo */}
         <button
           onClick={() => setView("dashboard")}
-          className="flex items-center gap-2.5 shrink-0 pl-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 rounded-xl"
+          className="flex items-center gap-2.5 shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 rounded-xl"
         >
-          <span className="w-8 h-8 rounded-xl bg-navy flex items-center justify-center text-white shadow-sm">
+          <span className="w-8 h-8 rounded-lg bg-navy flex items-center justify-center text-white">
             <Boxes size={18} />
           </span>
           <span className="hidden md:block text-left">
@@ -275,7 +259,7 @@ export default function TopNav() {
         </button>
 
         {/* Center nav */}
-        <nav className="hidden lg:flex items-center gap-0.5 mx-auto bg-slate-50/80 border border-line rounded-xl p-1">
+        <nav className="hidden lg:flex items-center gap-0.5 mx-auto p-1">
           {NAV.map(({ label, view: v, icon: Icon }) => (
             <NavItem
               key={v}
@@ -297,7 +281,7 @@ export default function TopNav() {
                 aria-current={view === v ? "page" : undefined}
                 className={`px-3 py-1.5 rounded-lg text-[11px] font-medium whitespace-nowrap transition-colors ${
                   view === v
-                    ? "bg-gradient-to-r from-indigo-500 to-violet-600 text-white shadow-[0_8px_20px_-8px_rgba(99,102,241,0.8)]"
+                    ? "bg-accent text-white"
                     : "text-ink-soft"
                 }`}
               >
@@ -528,7 +512,7 @@ export default function TopNav() {
               aiChatOpen ? "bg-accent text-white" : "text-ink-soft hover:bg-slate-100"
             }`}
           >
-            <Sparkles className="w-4 h-4" />
+            <Bot className="w-4 h-4" />
             {aiUnread > 0 && (
               <span className="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-bold flex items-center justify-center">
                 {aiUnread}
@@ -537,6 +521,6 @@ export default function TopNav() {
           </button>
         </div>
       </div>
-    </div>
+    </header>
   );
 }

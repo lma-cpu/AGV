@@ -146,56 +146,29 @@ body {
   text-rendering: optimizeLegibility;
 }
 
-/* Soft lavender ambient glow behind the dark control room */
-.dark body {
-  background-image: radial-gradient(1100px 620px at 50% -8%, rgb(116 118 230 / 0.12), transparent 62%);
-}
-
 .font-mono {
   font-family: var(--font-mono);
 }
 
-/* Shared card surface (glassmorphism — same recipe as the login card) */
+/* Shared card surface — solid, bordered, one quiet shadow. No glass. */
 .card {
   position: relative;
-  background: rgba(255, 255, 255, 0.5);
-  -webkit-backdrop-filter: blur(40px) saturate(180%);
-  backdrop-filter: blur(40px) saturate(180%);
-  border: 1px solid rgb(15 23 42 / 0.08);
-  border-radius: 20px;
+  background: #fff;
+  border: 1px solid var(--color-line);
+  border-radius: 16px;
   padding: 24px;
-  box-shadow: 0 12px 40px -16px rgb(23 61 116 / 0.10), inset 0 1px 0 rgb(255 255 255 / 0.6);
-  transition: box-shadow 0.25s ease, transform 0.25s ease, border-color 0.25s ease;
-}
-
-/* Top edge highlight (frosted glass) */
-.card::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: 32px;
-  right: 32px;
-  height: 1px;
-  background: linear-gradient(to right, transparent, rgb(100 116 139 / 0.35), transparent);
-  pointer-events: none;
+  box-shadow: 0 1px 2px rgb(15 23 42 / 0.04);
 }
 
 .card-hover:hover {
-  box-shadow: 0 22px 48px -18px rgb(23 61 116 / 0.18), inset 0 1px 0 rgb(255 255 255 / 0.7);
-  transform: translateY(-2px);
-  border-color: rgb(213 226 243 / 0.7);
+  border-color: rgb(15 23 42 / 0.16);
+  box-shadow: 0 2px 6px rgb(15 23 42 / 0.06);
 }
 
 .dark .card {
-  background: rgba(255, 255, 255, 0.05);
-  border-color: rgb(255 255 255 / 0.09);
-  box-shadow: 0 0 0 1px rgb(140 140 255 / 0.06), 0 14px 40px -18px rgb(0 0 0 / 0.55), inset 0 1px 0 rgb(255 255 255 / 0.08);
-}
-.dark .card::before {
-  background: linear-gradient(to right, transparent, rgb(255 255 255 / 0.3), transparent);
+  background: var(--color-card);
 }
 .dark .card-hover:hover {
-  box-shadow: 0 0 0 1px rgb(150 150 255 / 0.12), 0 24px 52px -20px rgb(0 0 0 / 0.65), inset 0 1px 0 rgb(255 255 255 / 0.12);
   border-color: #2c3f58;
 }
 
@@ -203,12 +176,11 @@ body {
 .chip {
   border: 1px solid var(--color-line);
   border-radius: 9999px;
-  background: rgba(255, 255, 255, 0.85);
-  backdrop-filter: blur(8px);
+  background: #fff;
 }
 
 .dark .chip {
-  background: rgba(18, 28, 44, 0.85);
+  background: #131a34;
 }
 
 /* Translucent white surfaces (nav bar, HUD, map overlays) */

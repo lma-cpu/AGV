@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useStore } from "../../stores/useStore";
-import { Send, X, Bot, Trash2, GripVertical, Sparkles } from "lucide-react";
+import { Send, X, Bot, Trash2, GripVertical } from "lucide-react";
 import { apiReq } from "../../api/request";
 import { GlowButton } from "../ui/ui";
 
@@ -182,21 +182,21 @@ export default function AIChat() {
           exit={{ opacity: 0, y: 14, scale: 0.97 }}
           transition={{ duration: 0.18, ease: "easeOut" }}
           style={pos ? { left: pos.x, top: pos.y } : undefined}
-          className={`fixed z-50 flex flex-col bg-white/70 backdrop-blur-2xl border border-line/70 rounded-2xl shadow-[0_24px_60px_-20px_rgba(23,61,116,0.35),inset_0_1px_0_rgba(255,255,255,0.6)] dark:bg-white/[0.05] dark:shadow-[0_24px_60px_-20px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.08)] ${
+          className={`fixed z-50 flex flex-col bg-white dark:bg-[#131a34] border border-line rounded-2xl shadow-xl ${
             pos
               ? "w-[min(380px,calc(100vw-2rem))] h-[420px]"
-              : "inset-x-3 bottom-3 h-[min(72vh,560px)] sm:inset-x-auto sm:bottom-auto sm:top-[84px] sm:right-4 sm:h-[420px] sm:w-[380px]"
+              : "inset-x-3 bottom-3 h-[min(72vh,560px)] sm:inset-x-auto sm:bottom-auto sm:top-16 sm:right-4 sm:h-[420px] sm:w-[380px]"
           }`}
         >
           {/* Arrow notch (desktop, pre-drag) */}
           {!pos && (
-            <span className="hidden sm:block absolute -top-[7px] right-[30px] w-3 h-3 rotate-45 bg-white/70 backdrop-blur-2xl border-t border-l border-line/70 rounded-tl dark:bg-white/[0.05]" />
+            <span className="hidden sm:block absolute -top-[7px] right-[30px] w-3 h-3 rotate-45 bg-white dark:bg-[#131a34] border-t border-l border-line rounded-tl" />
           )}
 
           {/* Header */}
           <div className="flex items-center justify-between px-4 py-3 border-b border-line rounded-t-2xl">
             <div className="flex items-center gap-2.5 min-w-0">
-              <span className="relative shrink-0 w-8 h-8 rounded-xl bg-gradient-to-br from-accent to-amber-500 text-white flex items-center justify-center shadow-sm">
+              <span className="relative shrink-0 w-8 h-8 rounded-lg bg-navy text-white flex items-center justify-center">
                 <Bot className="w-4 h-4" />
                 <span
                   className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-white ${
@@ -205,7 +205,7 @@ export default function AIChat() {
                 />
               </span>
               <div className="min-w-0">
-                <span className="block text-xs font-semibold text-ink">AI Overseer</span>
+                <span className="block text-xs font-semibold text-ink">Assistant</span>
                 <span className="block text-[9px] font-mono text-ink-faint truncate">
                   {online === null ? "checking provider…" : online ? "online · local model" : "provider offline"}
                 </span>
@@ -247,7 +247,7 @@ export default function AIChat() {
             {aiChatMessages.length === 0 ? (
               <div className="flex flex-col items-center text-center py-6 space-y-4">
                 <span className="w-10 h-10 rounded-2xl bg-accent-soft text-accent-strong flex items-center justify-center">
-                  <Sparkles className="w-4.5 h-4.5" />
+                  <Bot className="w-4.5 h-4.5" />
                 </span>
                 <p className="text-xs text-ink-soft font-mono">Ask about fleet status, routing, or anomalies.</p>
                 <div className="flex flex-wrap justify-center gap-2">

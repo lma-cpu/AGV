@@ -33,7 +33,7 @@ function ToastItem({ toast }: { toast: Toast }) {
       exit={{ opacity: 0, y: 8, scale: 0.97 }}
       transition={{ duration: 0.2, ease: "easeOut" }}
       onClick={() => dismissToast(toast.id)}
-      className="pointer-events-auto flex w-[min(360px,calc(100vw-2rem))] items-center gap-2.5 rounded-xl border border-line bg-white/90 px-3.5 py-2.5 text-left shadow-[0_16px_44px_-18px_rgba(23,61,116,0.4)] backdrop-blur-xl dark:bg-white/[0.07]"
+      className="pointer-events-auto flex w-[min(360px,calc(100vw-2rem))] items-center gap-2.5 rounded-xl border border-line bg-white px-3.5 py-2.5 text-left shadow-lg dark:bg-[#131a34]"
     >
       <Icon className={`w-4 h-4 shrink-0 ${TONE_STYLES[toast.tone]}`} />
       <span className="flex-1 text-xs text-ink">{toast.message}</span>
