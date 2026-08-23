@@ -276,11 +276,16 @@ class Simulation:
         self._prolog_last = result
 
         if not result["ok"]:
-            self.log_event(
-                "prolog_unavailable",
-                f"Prolog dispatch unavailable ({result.get('error')}) — falling back to nearest",
-                "warning",
-            )
+            # While tasks stay pending with no idle AGVs this path runs every
+            # assignment round (~1s sim time) — refire the warning at most
+            # once a minute so the log/bell aren't flooded by one fact.
+            if self.sim_time - getattr(self, "_prolog_unavailable_t", -1e9) >= 60.0:
+                self._prolog_unavailable_t = self.sim_time
+                self.log_event(
+                    "prolog_unavailable",
+                    f"Prolog dispatch unavailable ({result.get('error')}) — falling back to nearest",
+                    "warning",
+                )
             for task in pending_tasks:
                 for agv in self._ordered_idle_agvs(task.pickup_node):
                     if self.assign_task_to_agv(task.id, agv.id, "prolog-fallback"):

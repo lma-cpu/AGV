@@ -29,6 +29,13 @@ class AnomalyDetector:
         # the word "rerout…" too (feedback loop without these guards).
         self._seen_event_ids: set[str] = set()
         self._thrash_last_fired: dict[str, float] = {}
+        # Episode latches: these conditions persist for minutes, and without a
+        # latch the 5s scan re-emitted identical alerts ~120× for one AGV —
+        # flooding the event stream, the notification bell and full-run
+        # reports with copies of the same fact.
+        self._low_battery_latched: set[str] = set()
+        self._stuck_latched: set[str] = set()
+        self._congestion_last_fired: dict[str, float] = {}
 
     def check(self, agvs: list[dict], events: list[dict]) -> list[Anomaly]:
         anomalies: list[Anomaly] = []
@@ -45,24 +52,34 @@ class AnomalyDetector:
             if agv.get("is_crane"):
                 continue
 
-            # Low battery
+            # Low battery — fire once per episode. The latch clears when the
+            # AGV charges or recovers past the threshold (+5% hysteresis so a
+            # vehicle hovering at the boundary doesn't flap alerts).
             if battery < self.low_battery_threshold and status != "charging":
-                anomalies.append(Anomaly(
-                    type="low_battery",
-                    message=f"{agv_id} battery at {battery:.1f}% — below {self.low_battery_threshold}% threshold",
-                    severity="warning" if battery > 15 else "critical",
-                    agv_id=agv_id,
-                    detected_at=now,
-                ))
+                if agv_id not in self._low_battery_latched:
+                    self._low_battery_latched.add(agv_id)
+                    anomalies.append(Anomaly(
+                        type="low_battery",
+                        message=f"{agv_id} battery at {battery:.1f}% — below {self.low_battery_threshold}% threshold",
+                        severity="warning" if battery > 15 else "critical",
+                        agv_id=agv_id,
+                        detected_at=now,
+                    ))
+            elif status == "charging" or battery >= self.low_battery_threshold + 5.0:
+                self._low_battery_latched.discard(agv_id)
 
-            # Stuck detection
+            # Stuck detection — fire once per stall; the latch releases as
+            # soon as the AGV moves again.
             if status == "en_route":
                 prev = self.last_positions.get(agv_id)
                 if prev:
                     dx = abs(x - prev[0])
                     dy = abs(y - prev[1])
                     elapsed = now - prev[2]
-                    if elapsed > self.stuck_threshold_s and dx < 1.0 and dy < 1.0:
+                    if dx >= 1.0 or dy >= 1.0:
+                        self._stuck_latched.discard(agv_id)
+                    elif elapsed > self.stuck_threshold_s and agv_id not in self._stuck_latched:
+                        self._stuck_latched.add(agv_id)
                         anomalies.append(Anomaly(
                             type="stuck",
                             message=f"{agv_id} appears stuck — no movement for {elapsed:.0f}s while en route",
@@ -73,6 +90,7 @@ class AnomalyDetector:
                 self.last_positions[agv_id] = (x, y, now)
             elif agv_id in self.last_positions:
                 del self.last_positions[agv_id]
+                self._stuck_latched.discard(agv_id)
 
         # Check for reroute thrashing from events (deduped by event id)
         for event in events:
@@ -115,7 +133,9 @@ class AnomalyDetector:
                 for node in agv["path"][agv.get("path_index", 0):]:
                     node_usage[node] = node_usage.get(node, 0) + 1
         for node_id, count in node_usage.items():
-            if count >= 3:
+            # Same latch treatment: refire per node at most once a minute.
+            if count >= 3 and now - self._congestion_last_fired.get(node_id, -1e9) >= 60.0:
+                self._congestion_last_fired[node_id] = now
                 anomalies.append(Anomaly(
                     type="congestion",
                     message=f"Node {node_id} has {count} AGVs queued — high congestion",

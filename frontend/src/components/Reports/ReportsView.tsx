@@ -79,6 +79,7 @@ interface ExceptionGroup {
 }
 
 const EXCEPTION_GROUPS: ExceptionGroup[] = [
+  { key: "low_battery", label: "Low battery warnings", match: (t) => t === "low_battery", icon: BatteryLow },
   { key: "stuck", label: "Stuck vehicles", match: (t) => t === "stuck", icon: AlertTriangle },
   { key: "depleted", label: "Battery depleted", match: (t) => t === "battery_depleted", icon: BatteryLow },
   { key: "disabled", label: "AGVs disabled", match: (t) => t === "agv_disabled", icon: OctagonX },
