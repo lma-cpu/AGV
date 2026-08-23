@@ -245,7 +245,7 @@ export default function DashboardView() {
       {/* ------------------------------- HERO ------------------------------- */}
       <section
         className="relative w-full overflow-hidden"
-        style={{ height: "calc(100dvh - 4rem)", minHeight: 420 }}
+        style={{ height: "100dvh", minHeight: 420 }}
       >
         <div className="w-full h-full">
           <HeroScene />
@@ -253,7 +253,7 @@ export default function DashboardView() {
 
         {/* Floating KPI HUD strip */}
         {dataReady && (
-        <div className="absolute top-4 left-1/2 -translate-x-1/2 z-20">
+        <div className="absolute top-[88px] sm:top-24 left-1/2 -translate-x-1/2 z-20">
           <AnimatePresence initial={false}>
             {!kpiCollapsed ? (
               <motion.div

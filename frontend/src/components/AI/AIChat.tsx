@@ -185,7 +185,7 @@ export default function AIChat() {
           className={`fixed z-50 flex flex-col bg-white dark:bg-[#131a34] border border-line rounded-2xl shadow-xl ${
             pos
               ? "w-[min(380px,calc(100vw-2rem))] h-[420px]"
-              : "inset-x-3 bottom-3 h-[min(72vh,560px)] sm:inset-x-auto sm:bottom-auto sm:top-16 sm:right-4 sm:h-[420px] sm:w-[380px]"
+              : "inset-x-3 bottom-3 h-[min(72vh,560px)] sm:inset-x-auto sm:bottom-auto sm:top-[84px] sm:right-4 sm:h-[420px] sm:w-[380px]"
           }`}
         >
           {/* Arrow notch (desktop, pre-drag) */}

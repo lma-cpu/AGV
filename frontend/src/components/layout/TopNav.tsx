@@ -242,12 +242,12 @@ export default function TopNav() {
   };
 
   return (
-    <header className="fixed inset-x-0 top-0 z-40 h-14 border-b border-line bg-white dark:bg-[#131a34]">
-      <div className="mx-auto flex h-full w-[min(1240px,100%-2rem)] items-center gap-2 sm:gap-4 px-1">
+    <div className="fixed top-4 left-0 right-0 z-40 mx-auto w-[min(1240px,calc(100%-2rem))]">
+      <div className="flex items-center gap-2 sm:gap-4 h-14 px-3 sm:px-4 rounded-2xl bg-white/80 backdrop-blur-xl border border-line shadow-[0_16px_44px_-20px_rgba(23,61,116,0.25)]">
         {/* Logo */}
         <button
           onClick={() => setView("dashboard")}
-          className="flex items-center gap-2.5 shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 rounded-xl"
+          className="flex items-center gap-2.5 shrink-0 pl-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 rounded-xl"
         >
           <span className="w-8 h-8 rounded-lg bg-navy flex items-center justify-center text-white">
             <Boxes size={18} />
@@ -521,6 +521,6 @@ export default function TopNav() {
           </button>
         </div>
       </div>
-    </header>
+    </div>
   );
 }

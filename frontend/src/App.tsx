@@ -51,10 +51,10 @@ function AppShell() {
   return (
     <div className="relative min-h-screen w-full bg-canvas text-ink antialiased">
       <TopNav />
-      {/* The fixed top bar is 56px; every view (including the dashboard hero)
-          starts below it. */}
-      <main className="relative pt-16">
-        <div className={view === "dashboard" ? "pb-10" : "pb-10"}>
+      {/* The dashboard hero runs edge-to-edge behind the floating nav; the
+          other views need top padding so they clear it. */}
+      <main className="relative">
+        <div className={view === "dashboard" ? "pb-10" : "pt-[88px] pb-10"}>
           <AnimatePresence mode="wait" initial={false}>
             <motion.div
               key={view}
