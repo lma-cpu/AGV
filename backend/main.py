@@ -49,6 +49,8 @@ active_spec: dict | None = None
 # Signature of the last graph payload broadcast; the graph is static except for
 # congestion counts, so it is only re-sent when those change.
 _last_graph_sig: tuple | None = None
+_last_completed_len: int = 0
+_last_spec_sent: dict | None = None
 
 
 def graph_signature(graph: dict) -> tuple:
@@ -85,7 +87,7 @@ def get_sim_state() -> dict:
 # Simulation loop
 # ---------------------------------------------------------------------------
 async def simulation_loop() -> None:
-    global simulation_running, _last_graph_sig
+    global simulation_running, _last_graph_sig, _last_completed_len, _last_spec_sent
     simulation_running = True
     tick_count = 0
     while simulation_running:
@@ -101,15 +103,33 @@ async def simulation_loop() -> None:
             if include_graph:
                 _last_graph_sig = sig
 
-            payload = {
+            payload: dict = {
                 "type": "state_update",
                 "fleet": get_fleet_state(),
-                "events": simulation.event_log[-20:],
-                "tasks": simulation.task_mgr.to_dict(),
+                "events": list(simulation.event_log)[-20:],
                 "kpis": simulation.kpis(),
                 "sim_time": round(simulation.sim_time, 1),
-                "spec": active_spec,
             }
+
+            # Tasks: send pending + active every tick; completed list only
+            # when it changes (it only grows) so long-running sims don't
+            # bloat every 10 Hz message with thousands of entries.
+            tm = simulation.task_mgr
+            tasks: dict = {
+                "pending": [t.to_dict() for t in tm.pending_tasks()],
+                "active": [t.to_dict() for t in tm.active_tasks()],
+            }
+            completed = tm.completed_tasks()
+            if len(completed) != _last_completed_len:
+                tasks["completed"] = [t.to_dict() for t in completed]
+                _last_completed_len = len(completed)
+            payload["tasks"] = tasks
+
+            # Spec: only when the scenario changes.
+            if active_spec is not _last_spec_sent:
+                payload["spec"] = active_spec
+                _last_spec_sent = active_spec
+
             if include_graph:
                 payload["graph"] = graph
             await broadcast(payload)
@@ -236,8 +256,10 @@ def get_tasks():
 
 @app.post("/api/tasks")
 def create_task(body: dict):
-    pickup = body.get("pickup_node", "M-0")
-    dropoff = body.get("dropoff_node", "S-9")
+    pickup = body.get("pickup_node")
+    dropoff = body.get("dropoff_node")
+    if not pickup or not dropoff:
+        return JSONResponse({"error": "pickup_node and dropoff_node are required"}, status_code=400)
     if pickup not in simulation.graph.nodes:
         return JSONResponse({"error": f"Unknown pickup node: {pickup}"}, status_code=400)
     if dropoff not in simulation.graph.nodes:
@@ -271,22 +293,33 @@ def assign_task(task_id: str, body: dict):
 def replan_agv(agv_id: str, body: dict | None = None):
     agv = simulation.fleet.get_agv(agv_id)
     if agv is None:
-        return {"error": "AGV not found"}
+        return JSONResponse({"error": "AGV not found"}, status_code=404)
 
     force_charge = bool(body.get("force_charge", False)) if isinstance(body, dict) else False
     if force_charge:
+        # Reassign any active task so it isn't phantom-completed after
+        # the AGV finishes charging.
+        if agv.current_task_id:
+            task_id = agv.current_task_id
+            agv.current_task_id = None
+            simulation.handle_low_battery_reassignment(task_id, agv_id)
         best = simulation.fleet.route_to_charge(agv_id)
         if best and best.path:
             simulation.log_event("reroute", f"{agv_id} rerouted to charger {agv.charge_target}", "info", agv_id)
             return {"path": best.path, "cost": best.cost, "nodes_expanded": best.nodes_expanded}
-        return {"error": "No path to charger"}
+        return JSONResponse({"error": "No path to charger"}, status_code=409)
 
     if agv.current_task_id:
-        result = simulation.fleet.replan(agv_id)
+        task = simulation.task_mgr.get_task(agv.current_task_id)
+        pickup = None
+        if task is not None:
+            remaining = agv.path[min(agv.path_index, len(agv.path) - 1):]
+            pickup = task.pickup_node if task.pickup_node in remaining[1:] else None
+        result = simulation.fleet.replan(agv_id, pickup_node=pickup)
         if result:
             simulation.log_event("reroute", f"{agv_id} rerouted ({result.nodes_expanded} nodes explored)", "info", agv_id)
             return {"path": result.path, "cost": result.cost, "nodes_expanded": result.nodes_expanded}
-    return {"error": "Nothing to replan"}
+    return JSONResponse({"error": "Nothing to replan"}, status_code=409)
 
 
 @app.get("/api/events")
@@ -295,9 +328,9 @@ def get_events(limit: int = 50, kind: str = ""):
     # so full-run reports survive the 500-event info ring buffer.
     if kind == "exceptions":
         limit = max(0, min(limit, 2000))
-        return {"events": simulation.exception_log[-limit:] if limit else []}
+        return {"events": list(simulation.exception_log)[-limit:] if limit else []}
     limit = max(0, min(limit, 500))
-    return {"events": simulation.event_log[-limit:] if limit else []}
+    return {"events": list(simulation.event_log)[-limit:] if limit else []}
 
 
 def _path_result(result) -> dict:
@@ -364,15 +397,20 @@ def get_settings():
 @app.put("/api/settings")
 def update_settings(body: dict):
     global simulation_speed
-    if "battery_threshold" in body:
-        simulation.anomaly_detector.low_battery_threshold = body["battery_threshold"]
-        simulation.fleet.charge_return_threshold = body["battery_threshold"]
-    if "stuck_threshold_s" in body:
-        simulation.anomaly_detector.stuck_threshold_s = body["stuck_threshold_s"]
-    if "simulation_speed" in body:
-        # 0 is allowed — it's how the UI's global pause button freezes the
-        # tick loop (dt * 0 = no advancement). Everything else clamps to 0.25–5.
-        simulation_speed = max(0.0, min(5.0, float(body["simulation_speed"])))
+    try:
+        if "battery_threshold" in body:
+            threshold = max(0.0, min(100.0, float(body["battery_threshold"])))
+            simulation.anomaly_detector.low_battery_threshold = threshold
+            simulation.fleet.charge_return_threshold = threshold
+        if "stuck_threshold_s" in body:
+            stuck = max(0.0, float(body["stuck_threshold_s"]))
+            simulation.anomaly_detector.stuck_threshold_s = stuck
+        if "simulation_speed" in body:
+            # 0 is allowed — it's how the UI's global pause button freezes the
+            # tick loop (dt * 0 = no advancement). Everything else clamps to 0.25–5.
+            simulation_speed = max(0.0, min(5.0, float(body["simulation_speed"])))
+    except (TypeError, ValueError) as exc:
+        return JSONResponse({"error": f"Invalid settings value: {exc}"}, status_code=400)
     return {"status": "ok"}
 
 
@@ -410,6 +448,9 @@ def configure_live_sim(body: dict):
     simulation = new_sim
     active_spec = spec.model_dump()
     planner.live = simulation
+    global _last_completed_len, _last_spec_sent
+    _last_completed_len = 0
+    _last_spec_sent = None
     return {"status": "ok", "spec": active_spec, "kpis": simulation.kpis()}
 
 
@@ -520,9 +561,14 @@ def export_scenario(sid: str):
     if result is None:
         return {"error": "No result yet — run the scenario first"}
 
+    def _csv_safe(v: str) -> str:
+        if v and v[0] in ("=", "+", "-", "@", "\t"):
+            return "'" + v
+        return v
+
     buf = io.StringIO()
     writer = csv.writer(buf)
-    writer.writerow([f"Scenario: {result['name']}"])
+    writer.writerow([_csv_safe(f"Scenario: {result['name']}")])
     writer.writerow(["engine", result.get("engine_version", "")])
     writer.writerow(["termination", result["runs"][0]["termination_reason"]])
     writer.writerow(["sim_seconds", result["runs"][0]["sim_seconds"]])
@@ -562,7 +608,7 @@ async def websocket_endpoint(ws: WebSocket):
             "type": "initial_state",
             "fleet": get_fleet_state(),
             "graph": simulation.graph.to_dict(),
-            "events": simulation.event_log[-50:],
+            "events": list(simulation.event_log)[-50:],
             "tasks": simulation.task_mgr.to_dict(),
             "kpis": simulation.kpis(),
             "sim_time": round(simulation.sim_time, 1),

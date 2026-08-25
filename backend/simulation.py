@@ -15,13 +15,22 @@ from __future__ import annotations
 import random
 import statistics
 import uuid
+from collections import deque
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
 from .graph import PortGraph
 from .agv import FleetManager, AGVStatus
-from .tasks import TaskManager, TaskPriority
+from .tasks import TaskManager, TaskPriority, priority_rank
 from .alerts import AnomalyDetector
+
+
+def percentile_sorted(values: list[float], p: float) -> float:
+    """p-th percentile (0–100) of an already sorted list."""
+    if not values:
+        return 0.0
+    idx = min(len(values) - 1, int(round((p / 100) * (len(values) - 1))))
+    return values[idx]
 
 PICKUP_NODES = ["QC-1", "QC-2", "QC-3", "Gate"]
 DROPOFF_NODES = ["a-entry", "e-entry", "f-entry", "Yard"]
@@ -89,11 +98,11 @@ class Simulation:
 
         self.task_mgr = TaskManager(clock=self._clock)
         self.anomaly_detector = AnomalyDetector(clock=self._clock)
-        self.event_log: list[dict] = []
+        self.event_log: deque[dict] = deque(maxlen=500)
         # Exceptions (severity != info) are rare — keep a much longer, dedicated
         # log so full-run post-mortems aren't bounded by the chatty 500-event
         # ring buffer.
-        self.exception_log: list[dict] = []
+        self.exception_log: deque[dict] = deque(maxlen=2000)
 
         self.assignment_policy = cfg.assignment_policy
         self.task_mode = cfg.task_mode
@@ -179,12 +188,8 @@ class Simulation:
             "timestamp": self._clock(),
         }
         self.event_log.append(ev)
-        if len(self.event_log) > 500:
-            self.event_log.pop(0)
         if severity != "info":
             self.exception_log.append(ev)
-            if len(self.exception_log) > 2000:
-                self.exception_log.pop(0)
         return ev
 
     # ------------------------------------------------------------------
@@ -227,7 +232,10 @@ class Simulation:
         return (agv.x - target.x) ** 2 + (agv.y - target.y) ** 2
 
     def auto_assign_pending_tasks(self) -> None:
-        pending_tasks = self.task_mgr.pending_tasks()
+        pending_tasks = sorted(
+            self.task_mgr.pending_tasks(),
+            key=lambda t: (-priority_rank(t.priority), t.created_at),
+        )
         if not pending_tasks:
             return
         if self.assignment_policy == "prolog":
@@ -413,7 +421,7 @@ class Simulation:
             "moves_per_hour": round(moves_per_hour, 2),
             "avg_task_latency_s": round(statistics.mean(latencies), 1) if latencies else 0.0,
             "p50_task_latency_s": round(statistics.median(latencies), 1) if latencies else 0.0,
-            "p95_task_latency_s": round(latencies[min(len(latencies) - 1, int(round(0.95 * (len(latencies) - 1))))], 1) if latencies else 0.0,
+            "p95_task_latency_s": round(percentile_sorted(latencies, 95), 1) if latencies else 0.0,
             "utilization_pct": round(en_route_frac * 100, 1),
             "charging_pct": round(charging_frac * 100, 1),
             "downtime_pct": round(disabled_frac * 100, 1),
@@ -474,7 +482,7 @@ class Simulation:
         # Anomaly detection every 5 sim-seconds
         if self._tick_count % 50 == 0:
             agvs_data = [a.to_dict() for a in self.fleet.get_all_agvs()]
-            anomalies = self.anomaly_detector.check(agvs_data, self.event_log[-20:])
+            anomalies = self.anomaly_detector.check(agvs_data, list(self.event_log)[-20:])
             for a in anomalies:
                 self.log_event(a.type, a.message, a.severity, a.agv_id or "")
 
@@ -489,7 +497,7 @@ class Simulation:
             "agvs": agvs,
             "active_tasks": len(self.task_mgr.active_tasks()),
             "pending_tasks": len(self.task_mgr.pending_tasks()),
-            "recent_events": [e["message"] for e in self.event_log[-10:]],
+            "recent_events": [e["message"] for e in list(self.event_log)[-10:]],
         }
 
     def counters(self) -> dict:

@@ -35,11 +35,15 @@ best_agv(Task, Best) :-
     Ordered = [_ - Best | _].
 
 % run/0 — decide every pending task, emitting one decide/2 and one reason/7
-% fact per task (skip when no AGV is eligible). chosen/1 is asserted so an
-% AGV is never handed two tasks in the same round.
+% fact per task (skip when no AGV is eligible). Tasks are dispatched in
+% descending priority (emergency > high > normal > low); ties broken by
+% creation order (Prolog term order). chosen/1 is asserted so an AGV is
+% never handed two tasks in the same round.
 run :-
-    findall(Task, task(Task, _, _, _), Tasks),
-    forall(member(Task, Tasks),
+    findall(P-Task, task(Task, _, _, P), Pairs),
+    sort(Pairs, Asc),
+    reverse(Asc, Desc),
+    forall(member(_-Task, Desc),
         (   (   best_agv(Task, Best),
                 task(Task, Pickup, _, Priority),
                 agv(Best, Battery, idle, Node),

@@ -28,6 +28,12 @@ TOKEN_ISSUER = "harborflow"
 _PBKDF2_ITERATIONS = 100_000
 _SALT = b"harborflow-auth-v1"
 
+if AUTH_REQUIRED and SECRET == "harborflow-dev-secret-change-me":
+    raise RuntimeError(
+        "AUTH_SECRET must be set to a unique value when AUTH_REQUIRED=true. "
+        "Set the AUTH_SECRET environment variable before starting."
+    )
+
 
 def _b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")

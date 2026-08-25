@@ -53,7 +53,10 @@ PLAN_KEYWORDS = (
 def parse_plan_intent(message: str) -> Optional[dict]:
     """Return a planner intent ({kind, overrides|param|values}) or None if the
     message is not a planner question."""
-    text = message.lower()
+    text = message.lower().strip()
+    # Don't hijack questions (status queries, debugging).
+    if text.endswith("?") or re.match(r"^(what|which|how|why|where|when|is|are|do|does|can|show)\b", text):
+        return None
     if not any(k in text for k in PLAN_KEYWORDS):
         return None
 
@@ -70,10 +73,10 @@ def parse_plan_intent(message: str) -> Optional[dict]:
         elif re.search(r"(?:add|adding|adds|additional|more)\s+(?:more\s+)?(?:agv|agvs|vehicles|trucks)", text):
             return {"kind": "sweep", "param": "fleet_size", "values": []}
 
-    # Battery threshold
-    m = re.search(r"batter(?:y|ies).{0,20}?(?:below|under|threshold|to|at)?\s*(\d+)", text)
+    # Battery threshold (require a planning keyword to avoid matching status questions)
+    m = re.search(r"batter(?:y|ies).{0,20}?(?:below|under|threshold)\D{0,10}(\d+)", text)
     if not m:
-        m = re.search(r"(\d+)\s*%\s*.{0,8}(?:batter)", text)
+        m = re.search(r"(\d+)\s*%\s*.{0,10}batter", text)
     if m:
         overrides["battery_threshold"] = int(m.group(1))
 
@@ -114,8 +117,8 @@ def parse_plan_intent(message: str) -> Optional[dict]:
     elif "prolog" in text:
         overrides["assignment_policy"] = "prolog"
 
-    # Charge rate
-    m = re.search(r"(?:charge|charging|recharge)\s*(?:rate)?\s*(\d+)", text)
+    # Charge rate (require "rate" explicitly to avoid matching station numbers)
+    m = re.search(r"(?:charge|charging|recharge)\s+rate\s*(?:of\s+)?(\d+)", text)
     if m:
         overrides["charge_rate"] = float(m.group(1))
 
@@ -524,6 +527,7 @@ class AIAssistant:
     def _remember(self, message: str, reply: str) -> None:
         self.chat_history.append({"role": "user", "content": message})
         self.chat_history.append({"role": "assistant", "content": reply})
+        del self.chat_history[:-40]  # keep at most 40 messages (20 exchanges)
 
     async def _call_model(self, messages: list[dict]) -> Optional[dict]:
         async with httpx.AsyncClient(timeout=120.0) as client:
@@ -628,7 +632,7 @@ class AIAssistant:
 
         if name == "get_anomalies":
             recent = [
-                e for e in live.event_log[-200:]
+                e for e in list(live.event_log)[-200:]
                 if e.get("severity") in ("warning", "critical")
             ]
             return json.dumps(recent[-20:], default=str)
@@ -759,8 +763,6 @@ class AIAssistant:
             return f"{self._get_provider_name()} is not reachable. Confirm your API key and network connection."
         except httpx.TimeoutException:
             return f"{self._get_provider_name()} request timed out after 180s — check your network or try a smaller request."
-        except httpx.HTTPStatusError as e:
-            return f"{self._get_provider_name()} HTTP error: {e.status_code} - {e.text[:200]}"
         except Exception as e:
             return f"AI assistant error: {type(e).__name__}: {e}"
 

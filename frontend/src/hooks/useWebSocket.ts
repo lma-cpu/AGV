@@ -69,7 +69,14 @@ export function useWebSocket() {
             // so a missing graph field means "keep the current one".
             if (data.graph) setGraph(data.graph);
             if (data.fleet?.agvs) setFleet(data.fleet.agvs);
-            if (data.tasks) setTasks(data.tasks);
+            if (data.tasks) {
+              const prev = useStore.getState().tasks;
+              setTasks({
+                pending: data.tasks.pending ?? prev.pending,
+                active: data.tasks.active ?? prev.active,
+                completed: data.tasks.completed ?? prev.completed,
+              });
+            }
             if (data.kpis) setKpis(data.kpis as LiveKpis);
             if (typeof data.sim_time === "number") setSimTime(data.sim_time);
             if (data.spec) applySpec(data.spec as ScenarioSpec);

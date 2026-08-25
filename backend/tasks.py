@@ -21,6 +21,23 @@ class TaskPriority(str, Enum):
     EMERGENCY = "emergency"
 
 
+PRIORITY_RANK: dict[TaskPriority, int] = {
+    TaskPriority.LOW: 0,
+    TaskPriority.NORMAL: 1,
+    TaskPriority.HIGH: 2,
+    TaskPriority.EMERGENCY: 3,
+}
+
+
+def priority_rank(p: TaskPriority | str) -> int:
+    if isinstance(p, TaskPriority):
+        return PRIORITY_RANK.get(p, 1)
+    try:
+        return PRIORITY_RANK.get(TaskPriority(str(p)), 1)
+    except ValueError:
+        return 1
+
+
 @dataclass
 class Task:
     id: str

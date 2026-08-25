@@ -165,63 +165,9 @@ class PortGraph:
         speed: float = 1.0,
         reservation_margin_s: float = RESERVATION_MARGIN_S,
     ) -> SearchResult:
-        steps: list[SearchStep] = []
-        open_set: list[tuple[float, str]] = [(0.0, start)]
-        came_from: dict[str, str] = {}
-        g_score: dict[str, float] = {start: 0.0}
-        arrival: dict[str, float] = {start: now}
-        closed: set[str] = set()
-        nodes_expanded = 0
-        t0 = time.perf_counter()
-
-        while open_set:
-            _, current = heapq.heappop(open_set)
-            if current in closed:
-                continue
-
-            nodes_expanded += 1
-            ts = time.perf_counter()
-
-            if current == goal:
-                steps.append(SearchStep(node=current, phase="path", g_cost=g_score[current], f_cost=g_score[current], timestamp=ts))
-                path = self._reconstruct(came_from, current)
-                return SearchResult(
-                    path=path,
-                    cost=g_score[current],
-                    nodes_expanded=nodes_expanded,
-                    planning_time_ms=(ts - t0) * 1000,
-                    steps=steps,
-                    algorithm="A*",
-                )
-
-            closed.add(current)
-            steps.append(SearchStep(node=current, phase="closed", g_cost=g_score[current], f_cost=g_score[current] + self._heuristic(current, goal), timestamp=ts))
-
-            for neighbor in self.adjacency.get(current, []):
-                if neighbor in closed:
-                    continue
-                edge = self.get_edge(current, neighbor)
-                if edge is None:
-                    continue
-                arrive_t = arrival[current] + edge.base_cost / max(px_speed, 0.1)
-                penalty = self.reservation_penalty(
-                    reservation_table, reserved_by, neighbor, arrive_t, reservation_margin_s
-                )
-                tentative_g = g_score[current] + self.edge_cost(current, neighbor) + penalty
-                if tentative_g < g_score.get(neighbor, float("inf")):
-                    is_new = neighbor not in g_score
-                    g_score[neighbor] = tentative_g
-                    arrival[neighbor] = arrive_t
-                    came_from[neighbor] = current
-                    f = tentative_g + self._heuristic(neighbor, goal)
-                    heapq.heappush(open_set, (f, neighbor))
-                    if is_new:
-                        steps.append(SearchStep(node=neighbor, phase="open", g_cost=tentative_g, f_cost=f, timestamp=ts))
-
-        t1 = time.perf_counter()
-        return SearchResult(
-            path=[], cost=float("inf"), nodes_expanded=nodes_expanded,
-            planning_time_ms=(t1 - t0) * 1000, steps=steps, algorithm="A*",
+        return self._search_core(
+            start, goal, reservation_table, reserved_by, now, px_speed,
+            reservation_margin_s, heuristic=self._heuristic,
         )
 
     def dijkstra(
@@ -235,6 +181,23 @@ class PortGraph:
         animate: bool = True,
         reservation_margin_s: float = RESERVATION_MARGIN_S,
     ) -> SearchResult:
+        return self._search_core(
+            start, goal, reservation_table, reserved_by, now, px_speed,
+            reservation_margin_s, heuristic=None,
+        )
+
+    def _search_core(
+        self,
+        start: str,
+        goal: str,
+        reservation_table: Optional[dict],
+        reserved_by: Optional[str],
+        now: float,
+        px_speed: float,
+        reservation_margin_s: float,
+        heuristic: Optional[callable] = None,
+    ) -> SearchResult:
+        algo_name = "A*" if heuristic else "Dijkstra"
         steps: list[SearchStep] = []
         open_set: list[tuple[float, str]] = [(0.0, start)]
         came_from: dict[str, str] = {}
@@ -242,6 +205,7 @@ class PortGraph:
         arrival: dict[str, float] = {start: now}
         closed: set[str] = set()
         nodes_expanded = 0
+        h = heuristic or (lambda _a, _b: 0.0)
         t0 = time.perf_counter()
 
         while open_set:
@@ -253,19 +217,17 @@ class PortGraph:
             ts = time.perf_counter()
 
             if current == goal:
-                steps.append(SearchStep(node=current, phase="path", g_cost=g_score[current], f_cost=g_score[current], timestamp=ts))
+                f = g_score[current]
+                steps.append(SearchStep(node=current, phase="path", g_cost=f, f_cost=f, timestamp=ts))
                 path = self._reconstruct(came_from, current)
                 return SearchResult(
-                    path=path,
-                    cost=g_score[current],
-                    nodes_expanded=nodes_expanded,
-                    planning_time_ms=(ts - t0) * 1000,
-                    steps=steps,
-                    algorithm="Dijkstra",
+                    path=path, cost=f, nodes_expanded=nodes_expanded,
+                    planning_time_ms=(ts - t0) * 1000, steps=steps, algorithm=algo_name,
                 )
 
             closed.add(current)
-            steps.append(SearchStep(node=current, phase="closed", g_cost=g_score[current], f_cost=g_score[current], timestamp=ts))
+            f = g_score[current] + h(current, goal)
+            steps.append(SearchStep(node=current, phase="closed", g_cost=g_score[current], f_cost=f, timestamp=ts))
 
             for neighbor in self.adjacency.get(current, []):
                 if neighbor in closed:
@@ -283,14 +245,15 @@ class PortGraph:
                     g_score[neighbor] = tentative_g
                     arrival[neighbor] = arrive_t
                     came_from[neighbor] = current
-                    heapq.heappush(open_set, (tentative_g, neighbor))
+                    f = tentative_g + h(neighbor, goal)
+                    heapq.heappush(open_set, (f, neighbor))
                     if is_new:
-                        steps.append(SearchStep(node=neighbor, phase="open", g_cost=tentative_g, f_cost=tentative_g, timestamp=ts))
+                        steps.append(SearchStep(node=neighbor, phase="open", g_cost=tentative_g, f_cost=f, timestamp=ts))
 
         t1 = time.perf_counter()
         return SearchResult(
             path=[], cost=float("inf"), nodes_expanded=nodes_expanded,
-            planning_time_ms=(t1 - t0) * 1000, steps=steps, algorithm="Dijkstra",
+            planning_time_ms=(t1 - t0) * 1000, steps=steps, algorithm=algo_name,
         )
 
     def _reconstruct(self, came_from: dict[str, str], current: str) -> list[str]:
@@ -383,7 +346,6 @@ class PortGraph:
             self._add_edge(entry_id, f"S-{s_idx}")
 
         # --- Second horizontal road (y = 460) ---
-        road2_y = 460
         for i, rx in enumerate(road_xs):
             self._add_node(Node(f"S-{i}", rx, road2_y, zone="secondary_road", node_type="waypoint"))
         for i in range(len(road_xs) - 1):

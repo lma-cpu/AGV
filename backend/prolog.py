@@ -98,8 +98,10 @@ _ROUND_PREDICATE = """
 
 % --- eligibility trace + decisions for one round ---
 dispatch_round :-
-    findall(Task, task(Task, _, _, _), Tasks),
-    forall(member(Task, Tasks),
+    findall(P-Task, task(Task, _, _, _), TaskPairs),
+    sort(TaskPairs, TaskAsc),
+    reverse(TaskAsc, TaskDesc),
+    forall(member(_-Task, TaskDesc),
         (   task(Task, Pickup, _, _),
             findall(Agv, agv(Agv, _, _, _), Agvs),
             forall(member(Agv, Agvs),
@@ -203,6 +205,12 @@ def dispatch(
         tmp_path.unlink(missing_ok=True)
 
     result["elapsed_ms"] = round((time.monotonic() - started) * 1000, 1)
+
+    if proc.returncode != 0:
+        result["error"] = (
+            f"swipl failed (rc={proc.returncode}): {proc.stderr.strip()[:200]}"
+        )
+        return result
 
     decide_re = re.compile(r"^decide\((.+),(.+)\)\.?$")
     reason_re = re.compile(

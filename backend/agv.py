@@ -316,12 +316,29 @@ class FleetManager:
         self._reserve_path(agv_id, best_result.path)
         return best_result
 
-    def replan(self, agv_id: str) -> Optional[SearchResult]:
+    def replan(self, agv_id: str, pickup_node: Optional[str] = None) -> Optional[SearchResult]:
         agv = self.agvs.get(agv_id)
         if agv is None or not agv.destination:
             return None
         self.update_congestion()
-        result = self._search(agv.current_node, agv.destination, agv_id, agv.speed)
+        if pickup_node:
+            to_pickup = self.plan_path(agv_id, agv.current_node, pickup_node)
+            if not to_pickup or not to_pickup.path:
+                return None
+            to_dropoff = self.plan_path(agv_id, pickup_node, agv.destination)
+            if not to_dropoff or not to_dropoff.path:
+                return None
+            full_path = to_pickup.path[:-1] + to_dropoff.path
+            result = SearchResult(
+                path=full_path,
+                cost=to_pickup.cost + to_dropoff.cost,
+                nodes_expanded=to_pickup.nodes_expanded + to_dropoff.nodes_expanded,
+                planning_time_ms=to_pickup.planning_time_ms + to_dropoff.planning_time_ms,
+                steps=to_pickup.steps + to_dropoff.steps,
+                algorithm="A*" if self.search_algorithm == "astar" else "Dijkstra",
+            )
+        else:
+            result = self._search(agv.current_node, agv.destination, agv_id, agv.speed)
         if result and result.path:
             self._snap_to_current_node(agv)
             agv.path = result.path
@@ -556,6 +573,35 @@ class FleetManager:
                 })
         return events
 
+    def _disable_agv(self, agv: AGV) -> list[dict]:
+        """Disable an AGV at 0% battery and release its resources."""
+        agv.battery = 0.0
+        agv.status = AGVStatus.DISABLED
+        agv._stalled_since = self.sim_time
+        agv.path = []
+        agv.path_index = 0
+        agv.destination = ""
+        agv.charge_target = ""
+        self._clear_reservations(agv.id)
+        events: list[dict] = []
+        if agv.current_task_id:
+            events.append({
+                "type": "task_paused_low_battery",
+                "message": f"{agv.id} battery depleted while on {agv.current_task_id} — task paused",
+                "severity": "warning",
+                "agv_id": agv.id,
+                "task_id": agv.current_task_id,
+                "charging_station_destination": "",
+            })
+            agv.current_task_id = None
+        events.append({
+            "type": "battery_depleted",
+            "message": f"{agv.id} battery depleted (0%). Vehicle disabled, awaiting rescue.",
+            "severity": "critical",
+            "agv_id": agv.id,
+        })
+        return events
+
     def tick(self, dt: float = 0.1) -> list[dict]:
         self.sim_time += dt
         events = []
@@ -567,31 +613,7 @@ class FleetManager:
 
             if agv.status == AGVStatus.EN_ROUTE and agv.path:
                 if agv.battery <= 0.0:
-                    agv.battery = 0.0
-                    agv.status = AGVStatus.DISABLED
-                    agv._stalled_since = self.sim_time
-                    agv.path = []
-                    agv.path_index = 0
-                    agv.destination = ""
-                    agv.charge_target = ""
-                    self._clear_reservations(agv.id)
-                    if agv.current_task_id:
-                        events.append({
-                            "type": "task_paused_low_battery",
-                            "message": f"{agv.id} battery depleted while on {agv.current_task_id} — task paused",
-                            "severity": "warning",
-                            "agv_id": agv.id,
-                            "task_id": agv.current_task_id,
-                            "charging_station_destination": "",
-                        })
-                        agv.current_task_id = None
-                    events.append({
-                        "type": "battery_depleted",
-                        "message": f"{agv.id} battery depleted (0%). Vehicle disabled, awaiting rescue.",
-                        "severity": "critical",
-                        "agv_id": agv.id,
-                    })
-                    continue
+                    return self._disable_agv(agv)
 
                 if agv.current_task_id and agv.battery <= self.charge_return_threshold and not agv.charge_target:
                     remaining = agv.path[agv.path_index:] if agv.path_index < len(agv.path) else []
@@ -642,29 +664,7 @@ class FleetManager:
                 agv.battery = max(0.0, agv.battery - (self.battery_drain_rate_per_sec * dt))
                 self.total_energy_drain += self.battery_drain_rate_per_sec * dt
                 if agv.battery <= 0.0:
-                    agv.status = AGVStatus.DISABLED
-                    agv._stalled_since = self.sim_time
-                    agv.path = []
-                    agv.path_index = 0
-                    agv.destination = ""
-                    agv.charge_target = ""
-                    self._clear_reservations(agv.id)
-                    if agv.current_task_id:
-                        events.append({
-                            "type": "task_paused_low_battery",
-                            "message": f"{agv.id} battery depleted while on {agv.current_task_id} — task paused",
-                            "severity": "warning",
-                            "agv_id": agv.id,
-                            "task_id": agv.current_task_id,
-                            "charging_station_destination": "",
-                        })
-                        agv.current_task_id = None
-                    events.append({
-                        "type": "battery_depleted",
-                        "message": f"{agv.id} battery depleted (0%). Vehicle disabled, awaiting rescue.",
-                        "severity": "critical",
-                        "agv_id": agv.id,
-                    })
+                    events.extend(self._disable_agv(agv))
                     continue
 
                 if agv.path_index < len(agv.path) - 1:

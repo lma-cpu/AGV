@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import re
 import sqlite3
 import statistics
 import time
@@ -23,7 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .graph import PortGraph
 from .agv import AGVStatus
-from .simulation import Simulation, SimConfig
+from .simulation import Simulation, SimConfig, percentile_sorted
 
 ENGINE_VERSION = "1.0.0"
 
@@ -31,6 +32,7 @@ VALID_ALGORITHMS = ("astar", "dijkstra")
 VALID_POLICIES = ("first_idle", "nearest", "highest_battery", "round_robin", "prolog")
 VALID_TASK_MODES = ("list", "arrival")
 TERMINATION_REASONS = ("all_completed", "time_cap", "stalled")
+_RECORDING_ID_RE = re.compile(r"^[a-f0-9]{1,64}$")
 
 
 class ScenarioSpec(BaseModel):
@@ -180,13 +182,6 @@ def _sample(sim: Simulation, t: float) -> dict:
     }
 
 
-def _percentile(sorted_values: list[float], p: float) -> float:
-    if not sorted_values:
-        return 0.0
-    idx = min(len(sorted_values) - 1, int(round((p / 100) * (len(sorted_values) - 1))))
-    return sorted_values[idx]
-
-
 def _compute_kpis(sim: Simulation, spec: ScenarioSpec, timeline: list[dict]) -> dict:
     completed = sim.task_mgr.completed_tasks()
     total_created = len(sim.task_mgr.tasks)
@@ -219,8 +214,8 @@ def _compute_kpis(sim: Simulation, spec: ScenarioSpec, timeline: list[dict]) -> 
         "completion_rate": round(completion_rate * 100, 1),
         "moves_per_hour": round(moves_per_hour, 2),
         "avg_task_latency_s": round(statistics.mean(latencies), 1) if latencies else 0.0,
-        "p50_task_latency_s": round(_percentile(latencies, 50), 1) if latencies else 0.0,
-        "p95_task_latency_s": round(_percentile(latencies, 95), 1) if latencies else 0.0,
+        "p50_task_latency_s": round(percentile_sorted(latencies, 50), 1) if latencies else 0.0,
+        "p95_task_latency_s": round(percentile_sorted(latencies, 95), 1) if latencies else 0.0,
         "utilization_pct": round(en_route_frac * 100, 1),
         "charging_pct": round(charging_frac * 100, 1),
         "downtime_pct": round(disabled_frac * 100, 1),
@@ -282,6 +277,8 @@ def _store_recording(rid: str, payload: dict) -> None:
 
 
 def get_recording(recording_id: str) -> Optional[dict]:
+    if not _RECORDING_ID_RE.fullmatch(recording_id):
+        return None
     raw = _RECORDINGS.get(recording_id)
     if raw is None:
         try:
@@ -296,6 +293,8 @@ def get_recording(recording_id: str) -> Optional[dict]:
 
 
 def prune_recording(recording_id: str) -> None:
+    if not _RECORDING_ID_RE.fullmatch(recording_id):
+        return
     _RECORDINGS.pop(recording_id, None)
     try:
         _recording_path(recording_id).unlink(missing_ok=True)
@@ -358,7 +357,7 @@ def run_single(spec: ScenarioSpec, seed: int, dt: float = 0.1, record: bool = Fa
 
     wall_time_ms = (time.perf_counter() - t0) * 1000
     kpis = _compute_kpis(sim, spec, timeline)
-    events = sim.event_log[-200:]
+    events = list(sim.event_log)[-200:]
 
     return RunResult(
         seed=seed,
@@ -380,7 +379,7 @@ def _aggregate(runs: list[RunResult]) -> dict:
         values = [r.kpis[key] for r in runs]
         aggregated[key] = {
             "mean": round(statistics.mean(values), 2) if values else 0.0,
-            "p95": round(_percentile(sorted(values), 95), 2) if values else 0.0,
+            "p95": round(percentile_sorted(sorted(values), 95), 2) if values else 0.0,
             "min": round(min(values), 2),
             "max": round(max(values), 2),
             "std": round(statistics.pstdev(values), 2) if len(values) > 1 else 0.0,
@@ -508,12 +507,25 @@ class ScenarioStore:
     def list_scenarios(self) -> list[dict]:
         with self._conn() as c:
             rows = c.execute(
-                "SELECT id, name, created_at FROM scenarios ORDER BY created_at DESC"
+                "SELECT s.id, s.name, s.created_at, r.result_json "
+                "FROM scenarios s "
+                "LEFT JOIN results r ON r.scenario_id = s.id "
+                "AND r.created_at = (SELECT MAX(created_at) FROM results WHERE scenario_id = s.id) "
+                "ORDER BY s.created_at DESC"
             ).fetchall()
-        return [
-            {"id": r["id"], "name": r["name"], "created_at": r["created_at"], "latest": self.get_latest_result(r["id"])}
-            for r in rows
-        ]
+        results: list[dict] = []
+        for r in rows:
+            latest = None
+            if r["result_json"]:
+                raw = json.loads(r["result_json"])
+                # Strip bulky fields not needed in the list view to reduce
+                # payload and memory; full results are served by GET /{sid}.
+                raw.pop("timeline", None)
+                raw.pop("events", None)
+                raw.pop("frames", None)
+                latest = raw
+            results.append({"id": r["id"], "name": r["name"], "created_at": r["created_at"], "latest": latest})
+        return results
 
     def get_spec(self, sid: str) -> Optional[ScenarioSpec]:
         with self._conn() as c:
