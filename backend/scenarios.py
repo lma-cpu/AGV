@@ -373,10 +373,10 @@ def run_single(spec: ScenarioSpec, seed: int, dt: float = 0.1, record: bool = Fa
 
 
 def _aggregate(runs: list[RunResult]) -> dict:
-    kpi_keys = list(runs[0].kpis.keys())
+    kpi_keys = sorted(set().union(*(r.kpis.keys() for r in runs)))
     aggregated: dict[str, dict] = {}
     for key in kpi_keys:
-        values = [r.kpis[key] for r in runs]
+        values = [r.kpis.get(key, 0.0) for r in runs]
         aggregated[key] = {
             "mean": round(statistics.mean(values), 2) if values else 0.0,
             "p95": round(percentile_sorted(sorted(values), 95), 2) if values else 0.0,
@@ -477,12 +477,45 @@ class ScenarioStore:
     def __init__(self, db_path: str | Path) -> None:
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = __import__("threading").Lock()
+        self._raw_conn = self._connect()
         self._init_schema()
 
-    def _conn(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, check_same_thread=False)
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(self.db_path, check_same_thread=False, timeout=10)
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA foreign_keys=ON")
         return conn
+
+    class _ConnProxy:
+        """Context manager that wraps the persistent connection with a lock."""
+        __slots__ = ("_store", "_conn")
+
+        def __init__(self, store: ScenarioStore) -> None:
+            self._store = store
+            self._conn = store._raw_conn
+
+        def __enter__(self):
+            self._store._lock.acquire()
+            try:
+                self._conn.execute("BEGIN")
+            except Exception:
+                pass
+            return self._conn
+
+        def __exit__(self, exc_type, exc_val, exc_tb):
+            try:
+                if exc_type is None:
+                    self._conn.commit()
+                else:
+                    self._conn.rollback()
+            finally:
+                self._store._lock.release()
+            return False
+
+    def _conn(self) -> _ConnProxy:
+        return self._ConnProxy(self)
 
     def _init_schema(self) -> None:
         with self._conn() as c:

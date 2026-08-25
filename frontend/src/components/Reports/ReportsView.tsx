@@ -4,7 +4,6 @@ import {
   BatteryCharging,
   BatteryLow,
   CheckCircle2,
-  Download,
   LifeBuoy,
   OctagonX,
   Printer,
@@ -12,7 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { useStore } from "../../stores/useStore";
-import { Card, CardLabel, CardTitle, PageHeader, StatusBadge, ProgressBar, GlowButton, MiniStat } from "../ui/ui";
+import { Card, CardLabel, CardTitle, PageHeader, StatusBadge, ProgressBar, MiniStat } from "../ui/ui";
 import { formatUtc, formatSimClock } from "../../helpers/time";
 import { focusEventTarget } from "../../helpers/events";
 import { DEFAULT_LOW_BATTERY_THRESHOLD } from "../../helpers/battery";
@@ -45,7 +44,16 @@ interface TaskReport {
   rows: Task[];
 }
 
-type OpsPrintMode = "exceptions" | "full";
+type OpsPrintMode = "exceptions" | "full" | "battery" | "tasks";
+
+/** Sheet headings per print mode — the browser's "Save as PDF" is the only
+ *  export path, so each mode prints a self-titled document. */
+const SHEET_TITLES: Record<OpsPrintMode, { kicker: string; heading: string }> = {
+  full: { kicker: "Full Operations Report", heading: "Operations post-run report" },
+  battery: { kicker: "Battery & Charging Report", heading: "Battery & charging snapshot" },
+  tasks: { kicker: "Task Fulfillment Report", heading: "Task fulfillment report" },
+  exceptions: { kicker: "Exceptions Report", heading: "What went wrong — entire run" },
+};
 
 /** Frozen at click time so the sheet can't drift while the print dialog is
  *  open and the simulation keeps ticking behind it. */
@@ -63,19 +71,18 @@ interface OpsPrintSheet {
   exceptionSource: string;
 }
 
-const REPORTS: { key: ReportKey; label: string; desc: string; icon: typeof BatteryCharging; file: string }[] = [  {
+const REPORTS: { key: ReportKey; label: string; desc: string; icon: typeof BatteryCharging }[] = [
+  {
     key: "battery",
     label: "Battery & Charging Report",
     desc: "Snapshot of battery levels, charging sessions and station utilization.",
     icon: BatteryCharging,
-    file: "battery-charging-report.csv",
   },
   {
     key: "tasks",
     label: "Task Fulfillment Report",
     desc: "Task throughput, completion progress and durations for the selected window.",
     icon: CheckCircle2,
-    file: "task-fulfillment-report.csv",
   },
 ];
 
@@ -104,26 +111,7 @@ const EXCEPTION_GROUPS: ExceptionGroup[] = [
   { key: "thrash", label: "Reroute thrashing", match: (t) => t === "reroute_thrashing", icon: Repeat },
 ];
 
-function downloadText(filename: string, content: string) {
-  const blob = new Blob([content], { type: "text/csv;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
-}
-
 const nowISO = () => new Date().toISOString().slice(0, 19).replace("T", " ");
-
-// Quote a CSV cell when it contains separators/quotes so stray commas in
-// node names or statuses can't corrupt rows.
-const csvCell = (v: unknown): string => {
-  const s = String(v);
-  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-};
-
-const csvRow = (...cells: unknown[]): string => cells.map(csvCell).join(",");
 
 function fmtDur(s: number): string {
   if (!s) return "—";
@@ -136,8 +124,8 @@ export default function ReportsView() {
   const { fleet, events, tasks, graph, kpis, simTime, activeSpec, engineVersion, pushToast } = useStore();
   const [open, setOpen] = useState<ReportKey[]>([]);
   const [winKey, setWinKey] = useState("all");
-  // Stamp of the most recent CSV generation. It updates on every download —
-  // a mount-frozen stamp claimed files were generated minutes before they
+  // Stamp of the most recent report generation. It updates on every print —
+  // a mount-frozen stamp claimed reports were generated minutes before they
   // actually were.
   const [generatedAt, setGeneratedAt] = useState(nowISO);
 
@@ -229,7 +217,7 @@ export default function ReportsView() {
   const exceptionTotal = exceptionRows.reduce((s, g) => s + g.count, 0);
 
   // ------------------------------------------------------------------
-  // Full-run exception report (CSV + print). The card above reads the live
+  // Full-run exception report (print). The card above reads the live
   // ~50-event buffer; these pull the backend's dedicated long exception log
   // so "entire run" is truthful.
   // ------------------------------------------------------------------
@@ -278,31 +266,6 @@ export default function ReportsView() {
       }));
   };
 
-  const exportExceptionsCsv = async () => {
-    const { rows, source } = await loadExceptionsForReport();
-    const stamp = nowISO();
-    setGeneratedAt(stamp);
-    const lines = [
-      "Exceptions Report",
-      `Generated,${stamp}`,
-      `Exception scope,${source} (simulation)`,
-      `Scenario,${activeSpec?.name ?? "Live"}`,
-      `Sim duration,${formatSimClock(simTime)}`,
-      "",
-      "Type,Count,First seen,Last seen,AGVs affected",
-      ...summarizeExceptions(rows).map((g) =>
-        csvRow(g.label, g.count, formatUtc(g.first.timestamp), formatUtc(g.last.timestamp), g.agvs.join(" "))
-      ),
-      "",
-      "Timestamp (sim s),UTC,Severity,Type,AGV,Message",
-      ...[...rows]
-        .sort((a, b) => a.timestamp - b.timestamp)
-        .map((ev) => csvRow(ev.timestamp, formatUtc(ev.timestamp), ev.severity, ev.type, ev.agv_id, ev.message)),
-    ];
-    downloadText("exceptions-report.csv", lines.join("\n"));
-    pushToast("Full-run exceptions exported as CSV.", "success");
-  };
-
   useEffect(() => {
     if (!printSheet) return;
     // Give the browser a beat to commit the sheet's styles before the dialog
@@ -319,13 +282,18 @@ export default function ReportsView() {
   // Snapshot is captured at click time — the app keeps ticking behind the
   // print dialog, and the sheet must not drift while the user configures it.
   const openPrintSheet = async (mode: OpsPrintMode) => {
-    const { rows, source } = await loadExceptionsForReport();
+    // Battery/task sheets carry live store data only — fetching the full-run
+    // exception log for them would be a wasted round-trip.
+    const loaded =
+      mode === "full" || mode === "exceptions"
+        ? await loadExceptionsForReport()
+        : { rows: [] as LogEvent[], source: "not part of this report" };
     const stamp = nowISO();
     setGeneratedAt(stamp);
     setPrintSheet({
       mode,
-      exceptions: rows,
-      exceptionSource: source,
+      exceptions: loaded.rows,
+      exceptionSource: loaded.source,
       battery: batteryReport,
       tasks: taskReport,
       scenarioName: activeSpec?.name ?? "Live scenario",
@@ -340,92 +308,6 @@ export default function ReportsView() {
     () => (printSheet ? [...printSheet.exceptions].sort((a, b) => a.timestamp - b.timestamp) : []),
     [printSheet]
   );
-
-  // CSV builders take the generation stamp at call time so downloads are
-  // stamped when they actually happen, not when the page was mounted.
-  const buildBatteryCsv = (stamp: string): string => {
-    const lines = [
-      "Battery & Charging Report",
-      `Generated,${stamp}`,
-      "Scope,live snapshot (current sim state)",
-      "",
-      "Fleet size," + batteryReport.total,
-      `Average battery,${batteryReport.avgBattery.toFixed(1)}%`,
-      `Charging,${batteryReport.charging}`,
-      `Routing to station,${batteryReport.routing}`,
-      `Low battery (<=${lowThreshold}%),${batteryReport.low}`,
-      "",
-      "Station,Status,Routing",
-      ...batteryReport.stations.map((s) => csvRow(s.id, s.busy ? "busy" : "free", s.routing)),
-      "",
-      "AGV ID,Battery %,Status,Charging state,Destination",
-      ...batteryReport.rows.map((r) =>
-        csvRow(r.id, r.battery.toFixed(1), r.status, r.charging_state, r.destination)
-      ),
-    ];
-    return lines.join("\n");
-  };
-
-  const buildTasksCsv = (stamp: string): string => {
-    const lines = [
-      "Task Fulfillment Report",
-      `Generated,${stamp}`,
-      `Window,${win.long} (simulation time)`,
-      "",
-      "Total tasks," + taskReport.total,
-      `Pending,${taskReport.pending}`,
-      `Active,${taskReport.active}`,
-      `Completed (whole run),${taskReport.completed}`,
-      `Completed share of all tasks (%),${taskReport.completionRate}`,
-      `Completed in window (${win.long}),${taskReport.completedInWindow}`,
-      `Avg completion time in window (min),${taskReport.avgMinutes !== null ? taskReport.avgMinutes.toFixed(1) : "—"}`,
-    ];
-    if (kpis) {
-      lines.push(
-        `Throughput (moves/hr),${kpis.moves_per_hour.toFixed(2)}`,
-        `p50 task latency (s),${kpis.p50_task_latency_s.toFixed(1)}`,
-        `p95 task latency (s),${kpis.p95_task_latency_s.toFixed(1)}`,
-        `Fleet cost ($),${kpis.fleet_cost.toFixed(2)}`,
-        `Energy cost ($),${kpis.energy_cost.toFixed(2)}`,
-        `Cost per move ($),${kpis.cost_per_move.toFixed(3)}`
-      );
-    }
-    lines.push(
-      "",
-      "Task ID,Pickup,Dropoff,Priority,Status,Assigned AGV,Created,Completed,Duration (min)",
-      ...taskReport.rows.map((t) =>
-        csvRow(
-          t.id,
-          t.pickup_node,
-          t.dropoff_node,
-          t.priority,
-          t.status,
-          t.assigned_agv || "—",
-          t.created_at ? new Date(t.created_at * 1000).toISOString().slice(0, 19).replace("T", " ") : "—",
-          t.completed_at ? new Date(t.completed_at * 1000).toISOString().slice(0, 19).replace("T", " ") : "—",
-          t.completed_at && t.created_at ? ((t.completed_at - t.created_at) / 60).toFixed(1) : "—"
-        )
-      )
-    );
-    return lines.join("\n");
-  };
-
-  const generateCsv = (key: ReportKey): { file: string; content: string } => {
-    const stamp = nowISO();
-    setGeneratedAt(stamp);
-    return key === "battery"
-      ? { file: REPORTS[0].file, content: buildBatteryCsv(stamp) }
-      : { file: REPORTS[1].file, content: buildTasksCsv(stamp) };
-  };
-
-  const exportAll = async () => {
-    downloadText(REPORTS[0].file, generateCsv("battery").content);
-    // Browsers can block a second programmatic download fired in the same
-    // tick — space them out.
-    await new Promise((r) => setTimeout(r, 400));
-    downloadText(REPORTS[1].file, generateCsv("tasks").content);
-    pushToast(`Reports exported (${win.long}).`, "success");
-  };
 
   return (
     <div className="w-[min(1240px,100%-2rem)] mx-auto pb-8">
@@ -459,13 +341,10 @@ export default function ReportsView() {
               onClick={() => openPrintSheet("full")}
               disabled={logLoading}
               title="Print / save the full operations report as PDF"
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-500/10 border border-line/60 text-xs font-medium text-ink-soft hover:text-ink hover:bg-slate-500/20 transition-colors disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-accent text-white text-xs font-medium hover:brightness-110 transition-all disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 shadow-sm"
             >
-              <Printer className="w-3.5 h-3.5" /> Print report
+              <Printer className="w-3.5 h-3.5" /> Print / PDF
             </button>
-            <GlowButton onClick={exportAll} className="px-3 py-2 text-xs font-medium">
-              <Download className="w-3.5 h-3.5" /> Export All
-            </GlowButton>
           </div>
         }
       />
@@ -488,19 +367,10 @@ export default function ReportsView() {
             </div>
             <div className="flex items-center gap-1.5">
               <button
-                onClick={exportExceptionsCsv}
-                disabled={logLoading}
-                title="Download full-run exceptions as CSV"
-                aria-label="Export full-run exceptions as CSV"
-                className="w-7 h-7 rounded-lg border border-line flex items-center justify-center text-ink-faint hover:text-ink hover:bg-slate-100 transition-colors disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
-              >
-                <Download className="w-3.5 h-3.5" />
-              </button>
-              <button
                 onClick={() => openPrintSheet("exceptions")}
                 disabled={logLoading}
                 title="Print / save full-run exceptions as PDF"
-                aria-label="Print full-run exception report"
+                aria-label="Print full-run exception report as PDF"
                 className="w-7 h-7 rounded-lg border border-line flex items-center justify-center text-ink-faint hover:text-ink hover:bg-slate-100 transition-colors disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
               >
                 <Printer className="w-3.5 h-3.5" />
@@ -558,14 +428,12 @@ export default function ReportsView() {
                   <Icon className="w-4 h-4" />
                 </span>
                 <button
-                  onClick={() => {
-                    const { file, content } = generateCsv(r.key);
-                    downloadText(file, content);
-                  }}
+                  onClick={() => openPrintSheet(r.key)}
+                  disabled={logLoading}
                   className="flex items-center gap-1 text-[10px] font-mono text-ink-faint hover:text-ink transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 rounded-md"
-                  title={`Download ${r.label} as CSV`}
+                  title={`Print / save ${r.label} as PDF`}
                 >
-                  <Download className="w-3 h-3" /> CSV
+                  <Printer className="w-3 h-3" /> PDF
                 </button>
               </div>
               <CardTitle className="mt-3">{r.label}</CardTitle>
@@ -642,10 +510,10 @@ export default function ReportsView() {
           <header className="flex items-end justify-between border-b-[3px] border-[var(--color-navy)] pb-3">
             <div>
               <div className="text-[10px] font-mono uppercase tracking-[0.2em] text-[#4e50c4]">
-                HarborFlow · {printSheet.mode === "full" ? "Full Operations Report" : "Exceptions Report"}
+                HarborFlow · {SHEET_TITLES[printSheet.mode].kicker}
               </div>
               <h1 className="mt-1 text-xl font-bold text-[var(--color-ink)]">
-                {printSheet.mode === "full" ? "Operations post-run report" : "What went wrong — entire run"}
+                {SHEET_TITLES[printSheet.mode].heading}
               </h1>
             </div>
             <span className="w-8 h-8 rounded-lg bg-[var(--color-navy)] text-white flex items-center justify-center font-bold text-sm">
@@ -657,7 +525,7 @@ export default function ReportsView() {
             {formatSimClock(printSheet.simDuration)} · generated {printSheet.generatedAt}
           </div>
 
-          {printSheet.mode === "full" && (
+          {(printSheet.mode === "full" || printSheet.mode === "battery") && (
             <>
               {/* ---- Fleet snapshot ---- */}
               <div className="mt-6 text-[10px] font-mono uppercase tracking-[0.14em] text-[#4e50c4]">
@@ -704,7 +572,11 @@ export default function ReportsView() {
                   ))}
                 </tbody>
               </table>
+            </>
+          )}
 
+          {(printSheet.mode === "full" || printSheet.mode === "tasks") && (
+            <>
               {/* ---- Task fulfillment ---- */}
               <div className="mt-6 text-[10px] font-mono uppercase tracking-[0.14em] text-[#4e50c4]">
                 Task fulfillment
@@ -734,8 +606,10 @@ export default function ReportsView() {
             </>
           )}
 
-          {/* ---- Exceptions ---- */}
-          <div className="mt-6 text-[10px] font-mono uppercase tracking-[0.14em] text-[#4e50c4]">Exceptions</div>
+          {(printSheet.mode === "full" || printSheet.mode === "exceptions") && (
+            <>
+              {/* ---- Exceptions ---- */}
+              <div className="mt-6 text-[10px] font-mono uppercase tracking-[0.14em] text-[#4e50c4]">Exceptions</div>
           {printSheet.exceptionSource !== "full log" && (
             <div className="mt-0.5 text-[10px] italic text-neutral-500">
               Note: exception source is the {printSheet.exceptionSource} — coverage may be partial.
@@ -794,6 +668,8 @@ export default function ReportsView() {
               ))}
             </tbody>
           </table>
+            </>
+          )}
         </div>
       )}
     </div>

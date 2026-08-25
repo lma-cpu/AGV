@@ -61,7 +61,7 @@ def build_program(sim: Simulation) -> str:
         parts.append(f"agv({q(a.id)}, {a.battery:.1f}, {a.status.value}, {q(a.current_node or '')}).")
 
     for t in tasks:
-        parts.append(f"task({q(t.id)}, {q(t.pickup_node)}, {q(t.dropoff_node)}, 1).")
+        parts.append(f"task({q(t.id)}, {q(t.pickup_node)}, {q(t.dropoff_node)}, 1, 0.0).")
 
     for a in agvs:
         for t in tasks:
@@ -75,9 +75,9 @@ def build_program(sim: Simulation) -> str:
 % --- demo-only trace: who is in the running for each task? ---
 % (run BEFORE run/0 so nothing is chosen yet)
 trace_ :-
-    findall(Task, task(Task, _, _, _), Tasks),
+    findall(Task, task(Task, _, _, _, _), Tasks),
     forall(member(Task, Tasks),
-        (   task(Task, Pickup, _, _),
+        (   task(Task, Pickup, _, _, _),
             findall(Agv, agv(Agv, _, _, _), Agvs),
             forall(member(Agv, Agvs),
                 (   agv(Agv, Battery, _, _),
@@ -106,12 +106,13 @@ def parse_stdout(text: str) -> dict:
     import re
 
     decide_re = re.compile(r"^decide\((.+?),(.+)\)\.?$")
-    reason_re = re.compile(r"^reason\((.+?),(.+?),(.+?),(.+?),(.+?),(.+?),(.+?)\)\.?$")
+    reason_re = re.compile(r"^reason\((.+?),(.+?),(.+?),(.+?),(.+?),(.+?),(.+?),(.+?)\)\.?$")
+    boost_re = re.compile(r"^boost\((.+?),(.+?),(.+?)\)\.?$")
     cand_re = re.compile(r"^candidate\((.+?),(.+?),(.+?),(.+?)\)\.?$")
     rej_re = re.compile(r"^rejected\((.+?),(.+?),(.+?),(.+?),(.+?)\)\.?$")
     recheck_re = re.compile(r"^eligible_now\((.+?),(.+?)\)\.?$")
 
-    out: dict[str, list] = {"decide": [], "reason": [], "candidate": [],
+    out: dict[str, list] = {"decide": [], "reason": [], "boost": [], "candidate": [],
                             "rejected": [], "recheck": []}
     for line_s in text.splitlines():
         line_s = line_s.strip()
@@ -122,6 +123,10 @@ def parse_stdout(text: str) -> dict:
         m = reason_re.match(line_s)
         if m:
             out["reason"].append(m.groups())
+            continue
+        m = boost_re.match(line_s)
+        if m:
+            out["boost"].append(m.groups())
             continue
         m = cand_re.match(line_s)
         if m:
@@ -153,7 +158,8 @@ def main() -> None:
         if src.strip() and not src.strip().startswith("%"):
             print(f"        {src}")
     print("    An AGV is eligible when it is IDLE, battery >= floor, and not")
-    print("    already given a job this round; best_agv picks the CLOSEST one.")
+    print("    already given a job this round; best_agv minimises EFFECTIVE")
+    print("    cost (metres + congestion penalty), ties -> healthier battery.")
 
     # --- 2. build a live simulation and pin facts ---------------------------
     sim = Simulation(
@@ -208,7 +214,7 @@ def main() -> None:
     for t, a, bat, floor, dist_ in parsed["rejected"]:
         print(f"        {t}  {a}  battery {bat}  distance {dist_}m  -> rejected: below {floor} floor")
 
-    print("\n    Step 2 - the decisions (run/0: closest eligible AGV per task)")
+    print("\n    Step 2 - the decisions (run/0: cheapest effective cost per task)")
     for task_id, agv_id in parsed["decide"]:
         closest = closest_by_task.get(task_id)
         if closest and closest[0] != agv_id:
@@ -216,11 +222,12 @@ def main() -> None:
             print(f"        decide({task_id}, {agv_id}).  <- closest was {a} at {dist_}m,"
                   f" but already taken: chosen/1")
         else:
-            print(f"        decide({task_id}, {agv_id}).  <- closest eligible AGV wins")
-    for vals in parsed["reason"]:
-        t, a, bat, node, dist_, pickup, prio = vals
+            print(f"        decide({task_id}, {agv_id}).  <- lowest-cost eligible AGV wins")
+    for t, a, bat, node, cost_, pickup, prio, why in parsed["reason"]:
         print(f"        reason({t}, {a}, battery={bat}, node={node}, "
-              f"dist={dist_}m, pickup={pickup}, priority={prio}).")
+              f"cost={cost_}m, pickup={pickup}, priority={prio}, why={why}).")
+    for t, base, boosted in parsed["boost"]:
+        print(f"        boost({t}, {base} -> {boosted}).  <- waited too long, escalated")
 
     print("\n    Step 3 - after the round: is anything still eligible? (eligcheck)")
     for a, val in parsed["recheck"]:
@@ -235,10 +242,11 @@ def main() -> None:
     by_task: dict[str, dict] = {}
     for task_id, agv_id in parsed["decide"]:
         by_task[task_id] = {"task_id": task_id, "agv_id": None if agv_id == "none" else agv_id}
-    for t, a, bat, node, dist_, pickup, prio in parsed["reason"]:
+    for t, a, bat, node, cost_, pickup, prio, why in parsed["reason"]:
         e = by_task.setdefault(t, {"task_id": t, "agv_id": None})
         e.update({"agv_id": a, "battery": float(bat), "node": node,
-                  "distance": float(dist_), "pickup": pickup, "priority": int(prio)})
+                  "effective_cost": int(cost_), "pickup": pickup,
+                  "priority": int(prio), "why": why})
     for e in by_task.values():
         print(f"        {e}")
 

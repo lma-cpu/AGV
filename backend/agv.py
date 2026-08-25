@@ -37,6 +37,7 @@ class AGV:
     tow_target_id: str = ""
     towing_agv_id: str = ""
     _stalled_since: Optional[float] = None
+    _waiting_notified: bool = False
 
     def charging_state(self) -> str:
         if self.status == AGVStatus.CHARGING:
@@ -91,7 +92,7 @@ class FleetManager:
         self.pixels_per_sec = 3.0
         self.battery_drain_rate_per_sec = battery_drain_rate
         self.charge_rate_per_sec = charge_rate
-        self.charging_route_battery_reserve = 1.5
+        self.charging_route_battery_reserve = 0.5
         self.charge_return_threshold = battery_threshold
         self.search_algorithm = search_algorithm
         self.reservation_margin_s = reservation_margin_s
@@ -613,7 +614,8 @@ class FleetManager:
 
             if agv.status == AGVStatus.EN_ROUTE and agv.path:
                 if agv.battery <= 0.0:
-                    return self._disable_agv(agv)
+                    events.extend(self._disable_agv(agv))
+                    continue
 
                 if agv.current_task_id and agv.battery <= self.charge_return_threshold and not agv.charge_target:
                     remaining = agv.path[agv.path_index:] if agv.path_index < len(agv.path) else []

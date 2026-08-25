@@ -1,4 +1,6 @@
 import * as THREE from "three";
+// TODO(#24): Export a dispose() function to clean up textures/geometries on HMR.
+// Module-level Three.js objects (textures, materials) are never freed on hot reload.
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";

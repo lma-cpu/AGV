@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from collections import deque
 from dataclasses import dataclass
 from typing import Callable
 
@@ -27,7 +28,8 @@ class AnomalyDetector:
         # Each event must be counted once: the detector re-scans the same
         # rolling log window every few seconds, and its own anomalies contain
         # the word "rerout…" too (feedback loop without these guards).
-        self._seen_event_ids: set[str] = set()
+        # Bounded deque prevents full-wipe windows; oldest IDs are evicted.
+        self._seen_event_ids: deque[str] = deque(maxlen=5000)
         self._thrash_last_fired: dict[str, float] = {}
         # Episode latches: these conditions persist for minutes, and without a
         # latch the 5s scan re-emitted identical alerts ~120× for one AGV —
@@ -99,7 +101,7 @@ class AnomalyDetector:
                 continue
             if ev_id in self._seen_event_ids:
                 continue
-            self._seen_event_ids.add(ev_id)
+            self._seen_event_ids.append(ev_id)
             etype = str(event.get("type", ""))
             if etype.startswith("reroute_thrashing"):
                 continue  # never let our own anomalies feed back into the count
@@ -121,8 +123,11 @@ class AnomalyDetector:
                             agv_id=agv_id,
                             detected_at=now,
                         ))
-        if len(self._seen_event_ids) > 5000:
-            self._seen_event_ids.clear()
+            # Prune stale counts (no reroute event in 5 minutes)
+            stale_agvs = [a for a, c in self.reroute_counts.items()
+                          if now - self._thrash_last_fired.get(a, -1e9) > 300]
+            for a in stale_agvs:
+                self.reroute_counts.pop(a, None)
 
         # Congestion check
         node_usage: dict[str, int] = {}

@@ -65,11 +65,11 @@ def parse_plan_intent(message: str) -> Optional[dict]:
     # Fleet size: "add 3 more AGVs" / "simulate adding 4 vehicles" (delta) or "use 8 AGVs" (absolute)
     m = re.search(r"(?:add|adding|adds|additional|more)\s+(\d+)\s*(?:more\s+)?(?:agv|agvs|vehicles|trucks)", text)
     if m:
-        overrides["fleet_size_delta"] = int(m.group(1))
+        overrides["fleet_size_delta"] = max(0, min(int(m.group(1)), 39))
     else:
         m = re.search(r"(?:^|with|use|run|simulate)\D{0,12}(\d+)\s*(?:agv|agvs|vehicles|trucks)\b", text)
         if m:
-            overrides["fleet_size"] = int(m.group(1))
+            overrides["fleet_size"] = max(1, min(int(m.group(1)), 40))
         elif re.search(r"(?:add|adding|adds|additional|more)\s+(?:more\s+)?(?:agv|agvs|vehicles|trucks)", text):
             return {"kind": "sweep", "param": "fleet_size", "values": []}
 
@@ -382,6 +382,13 @@ class AIAssistant:
         )
         self.chat_history: list[dict] = []
         self.planner = None  # ScenarioPlanner; set by the app when available
+        self._http_client: httpx.AsyncClient | None = None
+
+    async def _get_http_client(self) -> httpx.AsyncClient:
+        """Lazily create a shared httpx client (reuses connections)."""
+        if self._http_client is None or self._http_client.is_closed:
+            self._http_client = httpx.AsyncClient(timeout=120.0)
+        return self._http_client
 
     def _get_chat_endpoint(self) -> str:
         return f"{self.base_url}/chat/completions"
@@ -463,12 +470,13 @@ class AIAssistant:
         if not self.base_url:
             return False
         try:
-            async with httpx.AsyncClient(timeout=5.0) as client:
-                resp = await client.get(
-                    f"{self.base_url}/models",
-                    headers=self._get_request_headers(),
-                )
-                return resp.status_code == 200
+            client = await self._get_http_client()
+            resp = await client.get(
+                f"{self.base_url}/models",
+                headers=self._get_request_headers(),
+                timeout=5.0,
+            )
+            return resp.status_code == 200
         except Exception:
             return False
 
@@ -530,25 +538,25 @@ class AIAssistant:
         del self.chat_history[:-40]  # keep at most 40 messages (20 exchanges)
 
     async def _call_model(self, messages: list[dict]) -> Optional[dict]:
-        async with httpx.AsyncClient(timeout=120.0) as client:
-            resp = await client.post(
-                self._get_chat_endpoint(),
-                headers=self._get_request_headers(),
-                json={
-                    "model": self.model,
-                    "messages": messages,
-                    "stream": False,
-                    "max_tokens": 1024,
-                    "temperature": 0.2,
-                    "tools": _TOOL_DEFS,
-                },
-            )
-            if resp.status_code != 200:
-                return None
-            try:
-                return resp.json()
-            except ValueError:
-                return None
+        client = await self._get_http_client()
+        resp = await client.post(
+            self._get_chat_endpoint(),
+            headers=self._get_request_headers(),
+            json={
+                "model": self.model,
+                "messages": messages,
+                "stream": False,
+                "max_tokens": 1024,
+                "temperature": 0.2,
+                "tools": _TOOL_DEFS,
+            },
+        )
+        if resp.status_code != 200:
+            return None
+        try:
+            return resp.json()
+        except ValueError:
+            return None
 
     async def _chat_with_tools(self, message: str, fleet_state: dict) -> Optional[str]:
         """LLM-with-tools loop: the model inspects live state and/or runs the
@@ -734,31 +742,32 @@ class AIAssistant:
         ]
 
         try:
-            async with httpx.AsyncClient(timeout=180.0) as client:
-                resp = await client.post(
-                    self._get_chat_endpoint(),
-                    headers=self._get_request_headers(),
-                    json={
-                        "model": self.model,
-                        "messages": messages,
-                        "stream": False,
-                        "max_tokens": 256,
-                        "temperature": 0.2,
-                    },
-                )
-                try:
-                    body = resp.json()
-                except ValueError:
-                    body = {"error": resp.text}
-                if resp.status_code == 200:
-                    reply = self._extract_reply(body)
-                    self._remember(message, reply)
-                    return reply
-                raw_text = resp.text[:500]
-                err_detail = self._extract_reply(body)
-                if not err_detail or err_detail == "No response from model.":
-                    err_detail = raw_text or f"HTTP {resp.status_code}"
-                return f"{self._get_provider_name()} error ({resp.status_code}): {err_detail}"
+            client = await self._get_http_client()
+            resp = await client.post(
+                self._get_chat_endpoint(),
+                headers=self._get_request_headers(),
+                json={
+                    "model": self.model,
+                    "messages": messages,
+                    "stream": False,
+                    "max_tokens": 256,
+                    "temperature": 0.2,
+                },
+                timeout=180.0,
+            )
+            try:
+                body = resp.json()
+            except ValueError:
+                body = {"error": resp.text}
+            if resp.status_code == 200:
+                reply = self._extract_reply(body)
+                self._remember(message, reply)
+                return reply
+            raw_text = resp.text[:500]
+            err_detail = self._extract_reply(body)
+            if not err_detail or err_detail == "No response from model.":
+                err_detail = raw_text or f"HTTP {resp.status_code}"
+            return f"{self._get_provider_name()} error ({resp.status_code}): {err_detail}"
         except httpx.ConnectError:
             return f"{self._get_provider_name()} is not reachable. Confirm your API key and network connection."
         except httpx.TimeoutException:

@@ -7,6 +7,7 @@ import csv
 import gzip
 import io
 import json
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -162,9 +163,33 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="HarborFlow", version="0.1.0", lifespan=lifespan)
 
+_cors_raw = os.getenv("CORS_ORIGINS", "").strip()
+_cors_origins: list[str] = [o.strip() for o in _cors_raw.split(",") if o.strip()] if _cors_raw else ["*"]
+
+# ---------------------------------------------------------------------------
+# Rate limiting (login brute-force protection)
+# ---------------------------------------------------------------------------
+import time as _time
+
+_login_attempts: dict[str, list[float]] = {}
+_LOGIN_WINDOW = 300  # 5 minutes
+_LOGIN_MAX = 10      # max attempts per window
+
+
+def _check_login_rate_limit(ip: str) -> bool:
+    """Returns True if the request is allowed, False if rate-limited."""
+    now = _time.time()
+    attempts = _login_attempts.setdefault(ip, [])
+    # Prune old entries
+    attempts[:] = [t for t in attempts if now - t < _LOGIN_WINDOW]
+    if len(attempts) >= _LOGIN_MAX:
+        return False
+    attempts.append(now)
+    return True
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_cors_origins,
     # Auth uses Bearer headers, not cookies — credentials mode is neither
     # needed nor spec-compatible with a wildcard origin.
     allow_credentials=False,
@@ -214,9 +239,12 @@ def auth_status():
 
 
 @app.post("/api/auth/login")
-def auth_login(body: dict):
+def auth_login(body: dict, request: Request):
     if not AUTH_REQUIRED:
         return {"token": create_token(), "user": ADMIN_USER, "role": "admin"}
+    client_ip = request.client.host if request.client else "unknown"
+    if not _check_login_rate_limit(client_ip):
+        return JSONResponse({"error": "Too many attempts. Try again later."}, status_code=429)
     if body.get("username") != ADMIN_USER or not verify_password(body.get("password", "")):
         return JSONResponse({"error": "Invalid credentials"}, status_code=401)
     return {"token": create_token(ADMIN_USER), "user": ADMIN_USER, "role": "admin"}
@@ -430,6 +458,8 @@ def configure_live_sim(body: dict):
     instance, so reconfigure it and every view follows automatically.
     """
     global simulation, active_spec
+    if not isinstance(body, dict):
+        return JSONResponse({"error": "Request body must be a JSON object"}, status_code=400)
     spec_dict = body.get("spec") if isinstance(body.get("spec"), dict) else body
     try:
         spec = ScenarioSpec.model_validate(spec_dict)
@@ -448,9 +478,10 @@ def configure_live_sim(body: dict):
     simulation = new_sim
     active_spec = spec.model_dump()
     planner.live = simulation
-    global _last_completed_len, _last_spec_sent
+    global _last_completed_len, _last_spec_sent, _last_graph_sig
     _last_completed_len = 0
     _last_spec_sent = None
+    _last_graph_sig = None
     return {"status": "ok", "spec": active_spec, "kpis": simulation.kpis()}
 
 
@@ -560,6 +591,8 @@ def export_scenario(sid: str):
     result = planner.get_result(sid)
     if result is None:
         return {"error": "No result yet — run the scenario first"}
+    if not result.get("runs"):
+        return JSONResponse({"error": "Scenario has no completed runs"}, status_code=404)
 
     def _csv_safe(v: str) -> str:
         if v and v[0] in ("=", "+", "-", "@", "\t"):
@@ -645,6 +678,9 @@ if FRONTEND_DIST.exists() and (FRONTEND_DIST / "assets").exists():
 
     app.mount("/assets", StaticFiles(directory=FRONTEND_DIST / "assets"), name="assets")
 
+    # IMPORTANT: This catch-all MUST be registered last — FastAPI resolves
+    # routes by registration order. Any route added after this line will be
+    # shadowed by the {full_path:path} pattern.
     @app.get("/{full_path:path}", include_in_schema=False)
     def spa_fallback(full_path: str):
         # Never shadow API, WebSocket, docs, or the auth bootstrap routes.
@@ -660,6 +696,6 @@ if FRONTEND_DIST.exists() and (FRONTEND_DIST / "assets").exists():
 
         candidate = (FRONTEND_DIST / full_path).resolve()
         # Containment check: reject traversal like /../../backend/auth.py
-        if full_path and candidate.is_file() and str(candidate).startswith(str(FRONTEND_DIST.resolve()) + "/"):
+        if full_path and candidate.is_file() and candidate.is_relative_to(FRONTEND_DIST.resolve()):
             return FileResponse(candidate)
         return FileResponse(FRONTEND_DIST / "index.html")

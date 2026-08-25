@@ -114,6 +114,7 @@ class Simulation:
         # Last Prolog dispatch round (decisions + rule chain) for the
         # /api/prolog/status explain endpoint; None until a prolog run.
         self._prolog_last: Optional[dict] = None
+        self._prolog_unavailable_t: float = -1e9
 
         # KPI accumulators (robust to event-log rotation, unlike log mining)
         self._depleted_at: dict[str, float] = {}
@@ -122,7 +123,7 @@ class Simulation:
         self._charging_sessions = 0
 
         # Rolling fleet-state samples for utilization / queue KPIs
-        self._kpi_samples: list[dict] = []
+        self._kpi_samples: deque[dict] = deque(maxlen=7200)
         self._next_kpi_sample_t = 0.0
         # Sorted task-latency cache, rebuilt only when a task completes (the
         # completed list only ever grows), so kpis() stays O(1) between events.
@@ -258,12 +259,30 @@ class Simulation:
             if not assigned:
                 continue
 
-    def _assign_via_prolog(self, pending_tasks) -> None:
+    def _hot_nodes(self) -> dict:
+        """Per-node planned-traffic pressure: sum of incident edge congestion.
+
+        Injected as hot_node/2 facts so the Prolog KB can charge a virtual
+        distance penalty for dispatching into a congested pickup zone.
+        Undirected edges appear twice in graph.edges, which only doubles the
+        level uniformly — fine for a relative signal.
+        """
+        levels: dict[str, int] = {}
+        for (a, b), edge in self.graph.edges.items():
+            lvl = getattr(edge, "congestion", 0)
+            if lvl > 0:
+                levels[a] = levels.get(a, 0) + lvl
+                levels[b] = levels.get(b, 0) + lvl
+        return levels
+
+    def _assign_via_prolog(self, pending_tasks, kind: str = "dispatch") -> None:
         """Dispatch pending tasks through the SWI-Prolog knowledge base.
 
         One batched query per tick (fast enough at 10 Hz). Records the decision
         + rule chain on self._prolog_last so the app can explain assignments.
         Degrades to the "nearest" policy if SWI-Prolog is unavailable.
+        `kind` distinguishes normal rounds from recovery reassignments so the
+        UI can flag them.
         """
         from .prolog import dispatch as prolog_dispatch
 
@@ -271,6 +290,7 @@ class Simulation:
         if not idle:
             self._prolog_last = {
                 "ok": False,
+                "source": kind,
                 "error": "no idle AGVs",
                 "decisions": [],
                 "trace": {"candidates": [], "rejected": []},
@@ -280,14 +300,22 @@ class Simulation:
         # Pass the whole non-crane fleet so the KB (and the eligibility trace)
         # can see why busy / low-battery AGVs are skipped.
         agvs = [a for a in self.fleet.get_all_agvs() if not a.is_crane]
-        result = prolog_dispatch(agvs, pending_tasks, self.graph, self.config.battery_threshold)
+        result = prolog_dispatch(
+            agvs,
+            pending_tasks,
+            self.graph,
+            self.config.battery_threshold,
+            sim_time=self.sim_time,
+            hot_nodes=self._hot_nodes(),
+            source=kind,
+        )
         self._prolog_last = result
 
         if not result["ok"]:
             # While tasks stay pending with no idle AGVs this path runs every
             # assignment round (~1s sim time) — refire the warning at most
             # once a minute so the log/bell aren't flooded by one fact.
-            if self.sim_time - getattr(self, "_prolog_unavailable_t", -1e9) >= 60.0:
+            if self.sim_time - self._prolog_unavailable_t >= 60.0:
                 self._prolog_unavailable_t = self.sim_time
                 self.log_event(
                     "prolog_unavailable",
@@ -309,6 +337,37 @@ class Simulation:
             return
 
         if not self.task_mgr.requeue_task(task_id):
+            return
+
+        # Recovery rounds go through the same Prolog KB as normal dispatch —
+        # the requeued task is dispatched as a single-task round and the KB's
+        # rules (cost, tie-break, escalation) pick the replacement AGV,
+        # instead of the old "first idle in dict order" shortcut.
+        if self.assignment_policy == "prolog":
+            self._assign_via_prolog([task], kind="reassignment")
+            still_pending = any(t.id == task_id for t in self.task_mgr.pending_tasks())
+            if not still_pending:
+                winner = next(
+                    (
+                        d["agv_id"]
+                        for d in getattr(self, "_prolog_last", {}).get("decisions", [])
+                        if d["task_id"] == task_id
+                    ),
+                    "?",
+                )
+                self.log_event(
+                    "task_reassigned",
+                    f"{task_id} reassigned from {low_battery_agv_id} to {winner} via Prolog recovery round",
+                    "warning",
+                    winner,
+                )
+                return
+            self.log_event(
+                "task_reassignment_pending",
+                f"{task_id} paused from {low_battery_agv_id}: Prolog found no eligible AGV",
+                "warning",
+                low_battery_agv_id,
+            )
             return
 
         for agv in self.fleet.idle_agvs():
@@ -377,8 +436,6 @@ class Simulation:
             "avg_battery": round(avg_battery, 1),
             "max_queue": max(usage.values(), default=0),
         })
-        if len(self._kpi_samples) > 7200:
-            self._kpi_samples.pop(0)
 
     def kpis(self) -> dict:
         """Accumulated KPIs for the live simulation, mirroring `_compute_kpis`.
@@ -448,8 +505,9 @@ class Simulation:
                 self._depleted_at[ev["agv_id"]] = self.sim_time
                 self._disabled_count += 1
             elif ev["type"] == "agv_disabled" and ev.get("agv_id"):
+                # Only record the depletion timestamp; do NOT increment
+                # _disabled_count here — battery_depleted already counted it.
                 self._depleted_at.setdefault(ev["agv_id"], self.sim_time)
-                self._disabled_count += 1
             elif ev["type"] == "rescue_complete":
                 towed = ev.get("towed_id") or ev.get("agv_id")
                 departed = self._depleted_at.pop(towed, None)

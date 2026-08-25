@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import heapq
+import itertools
 import math
 import time
 from dataclasses import dataclass
@@ -161,8 +162,6 @@ class PortGraph:
         reserved_by: Optional[str] = None,
         now: float = 0.0,
         px_speed: float = 6.0,
-        animate: bool = True,
-        speed: float = 1.0,
         reservation_margin_s: float = RESERVATION_MARGIN_S,
     ) -> SearchResult:
         return self._search_core(
@@ -178,7 +177,6 @@ class PortGraph:
         reserved_by: Optional[str] = None,
         now: float = 0.0,
         px_speed: float = 6.0,
-        animate: bool = True,
         reservation_margin_s: float = RESERVATION_MARGIN_S,
     ) -> SearchResult:
         return self._search_core(
@@ -199,7 +197,8 @@ class PortGraph:
     ) -> SearchResult:
         algo_name = "A*" if heuristic else "Dijkstra"
         steps: list[SearchStep] = []
-        open_set: list[tuple[float, str]] = [(0.0, start)]
+        _counter = itertools.count()
+        open_set: list[tuple[float, int, str]] = [(0.0, next(_counter), start)]
         came_from: dict[str, str] = {}
         g_score: dict[str, float] = {start: 0.0}
         arrival: dict[str, float] = {start: now}
@@ -209,7 +208,7 @@ class PortGraph:
         t0 = time.perf_counter()
 
         while open_set:
-            _, current = heapq.heappop(open_set)
+            _, _, current = heapq.heappop(open_set)
             if current in closed:
                 continue
 
@@ -246,7 +245,7 @@ class PortGraph:
                     arrival[neighbor] = arrive_t
                     came_from[neighbor] = current
                     f = tentative_g + h(neighbor, goal)
-                    heapq.heappush(open_set, (f, neighbor))
+                    heapq.heappush(open_set, (f, next(_counter), neighbor))
                     if is_new:
                         steps.append(SearchStep(node=neighbor, phase="open", g_cost=tentative_g, f_cost=f, timestamp=ts))
 

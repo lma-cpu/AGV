@@ -26,12 +26,26 @@ TOKEN_TTL = 8 * 60 * 60
 TOKEN_ISSUER = "harborflow"
 
 _PBKDF2_ITERATIONS = 100_000
-_SALT = b"harborflow-auth-v1"
+_SALT = os.getenv("AUTH_SALT", "").encode() if os.getenv("AUTH_SALT") else b"harborflow-auth-v1"
 
 if AUTH_REQUIRED and SECRET == "harborflow-dev-secret-change-me":
     raise RuntimeError(
         "AUTH_SECRET must be set to a unique value when AUTH_REQUIRED=true. "
         "Set the AUTH_SECRET environment variable before starting."
+    )
+
+if AUTH_REQUIRED and ADMIN_PASSWORD in ("harborflow", "CHANGE_ME_BEFORE_DEPLOYING"):
+    raise RuntimeError(
+        "AUTH_ADMIN_PASSWORD must be changed from the default when AUTH_REQUIRED=true. "
+        "Set a strong password via the AUTH_ADMIN_PASSWORD environment variable."
+    )
+
+if AUTH_REQUIRED and not os.getenv("AUTH_SALT"):
+    import warnings as _warnings
+    _warnings.warn(
+        "AUTH_SALT not set — using the built-in default salt. "
+        "Set a unique AUTH_SALT env var for production deployments.",
+        stacklevel=2,
     )
 
 

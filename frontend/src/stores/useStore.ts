@@ -2,7 +2,7 @@ import { create } from "zustand";
 import type { AGV, GraphData, LogEvent, ViewType, TasksData, LiveKpis, ScenarioSpec } from "../types";
 
 export interface Toast {
-  id: number;
+  id: string;
   message: string;
   tone: "info" | "success" | "error";
 }
@@ -43,7 +43,7 @@ interface AppState {
   addNotification: (e: LogEvent) => void;
   clearNotifications: () => void;
   pushToast: (message: string, tone?: Toast["tone"]) => void;
-  dismissToast: (id: number) => void;
+  dismissToast: (id: string) => void;
   setView: (v: ViewType) => void;
   setStartNode: (n: string) => void;
   setEndNode: (n: string) => void;
@@ -96,7 +96,7 @@ export const useStore = create<AppState>((set) => ({
   addNotification: (e) => set((s) => ({ notifications: [...s.notifications, e].slice(-50) })),
   clearNotifications: () => set({ notifications: [] }),
   pushToast: (message, tone = "info") =>
-    set((s) => ({ toasts: [...s.toasts, { id: Date.now() + Math.random(), message, tone }].slice(-4) })),
+    set((s) => ({ toasts: [...s.toasts, { id: crypto.randomUUID(), message, tone }].slice(-4) })),
   dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
   setView: (v) => set({ view: v }),
   setStartNode: (n) => set({ startNode: n }),
