@@ -86,22 +86,29 @@ cost(Agv, Task, C) :-
     penalty(Agv, Task, P),
     C is round(D + P).
 
-% How the winner won — surfaced verbatim into the UI trace.
+% What made Best win — surfaced verbatim into the UI trace. Checked in order of
+% specificity; each commits with a cut so exactly one reason is reported (a
+% missing cut let backtracking fall through and mislabel a win with a weaker,
+% later reason).
 win_reason(Task, Best, only_candidate) :-
     cost(Best, Task, _),
-    \+ ( eligible(A), A \== Best ).
+    \+ ( eligible(A), A \== Best ),
+    !.
 win_reason(Task, Best, congestion_avoided) :-
     task(Task, Pickup, _, _, _),
     dist(Best, Pickup, DBest),
-    eligible(A), A \== Best,
+    eligible(A),
+    A \== Best,
     dist(A, Pickup, DOther),
-    DOther < DBest, !.
+    DOther < DBest,
+    \+ ( eligible(A2), A2 \== Best, cost(A2, Task, C), cost(Best, Task, CB), C =:= CB ),
+    !.
 win_reason(Task, Best, tie_break_battery) :-
     cost(Best, Task, CBest),
     eligible(A), A \== Best,
     cost(A, Task, COther),
     COther =:= CBest, !.
-win_reason(_, _, nearest).
+win_reason(_, _, nearest) :- !.
 
 % best_agv(+Task, -Best, -Why): minimise effective cost; on ties prefer the
 % higher battery (B = -battery makes the ascending sort pick the healthiest
@@ -111,7 +118,11 @@ best_agv(Task, Best, Why) :-
             ( eligible(A),
               cost(A, Task, C),
               agv(A, Batt, _, _),
-              B is round(-Batt)
+              % Keep full fractional battery precision in the sort key so the
+              % "prefer higher battery" tie-break can actually distinguish AGVs
+              % (rounding to whole percent made near-equal batteries read as a
+              % tie and picked whichever had the smaller id).
+              B is -Batt
             ),
             Triples),
     Triples \= [],
@@ -169,6 +180,11 @@ decision_row(Task, D) :-
 % (trace rows + decisions) between markers so partial stdout noise cannot
 % corrupt parsing.
 dispatch_round :-
+    % Fresh round: drop any chosen/1 facts left over from a previous round.
+    % Each dispatch_round lazily reinitiates its own task/agv facts, so a stale
+    % chosen/1 from an earlier call would otherwise block perfectly good AGVs
+    % for the entire next round.
+    retractall(chosen(_)),
     findall(P-T,
             ( task(T, _, _, _, _), effective_priority(T, P) ),
             Pairs),

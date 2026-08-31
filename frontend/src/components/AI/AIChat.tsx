@@ -134,12 +134,20 @@ export default function AIChat() {
     setInput("");
     if (inputRef.current) inputRef.current.style.height = "auto";
     const userMessage = { role: "user", content: message };
-    const pending = [...aiChatMessages, userMessage];
-    setAiChatMessages(pending);
+    // Append to the *current* messages (not a render-time snapshot) so a chat
+    // that gets cleared while the request is in flight doesn't resurrect stale
+    // rows when the reply lands.
+    const base = useStore.getState().aiChatMessages;
+    setAiChatMessages([...base, userMessage]);
     setLoading(true);
 
     const finish = (content: string) => {
-      setAiChatMessages([...pending, { role: "assistant", content }]);
+      // Read live state at completion: if the conversation was cleared or
+      // otherwise changed while awaiting, still append to the freshest state.
+      const now = useStore.getState().aiChatMessages;
+      // Only append if our user turn is still the last row (i.e. no two in
+      // flight racing to reorder) — otherwise just append the reply.
+      setAiChatMessages([...now, { role: "assistant", content }]);
       setLoading(false);
       if (!openRef.current) setAiUnread(useStore.getState().aiUnread + 1);
     };

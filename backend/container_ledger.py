@@ -82,6 +82,7 @@ class Container:
     created_at: float = 0.0
     last_moved_at: float = 0.0
     move_count: int = 0
+    _from_area: str = ""
 
     def to_dict(self) -> dict:
         return {
@@ -95,6 +96,7 @@ class Container:
             "created_at": round(self.created_at, 1),
             "last_moved_at": round(self.last_moved_at, 1),
             "move_count": self.move_count,
+            "_from_area": self._from_area,
         }
 
 
@@ -273,13 +275,15 @@ class ContainerLedger:
             return ""
         # The most recent known area is the one it moved out of; the ledger
         # stores it on the container as ``_from_area`` at pickup time.
-        return getattr(c, "_from_area", "")
+        return c._from_area
 
     def exit_port(self, container_id: str, node: str) -> bool:
         """A container leaves the port from ``node`` (import at Gate to truck,
         export at QC to ship). Returns True if it was actually on the boundary."""
         c = self.containers.get(container_id)
         if c is None or c.status != "in_port":
+            return False
+        if not node or self.area_of(node) != c.exit_area:
             return False
         self._dec_stock(node, 1)
         c.current_node = None
@@ -298,12 +302,26 @@ class ContainerLedger:
         c = self.containers.get(container_id)
         if c is None or c.status != "in_transit":
             return
+        from_area = self._last_area_of(container_id)
+        to_area = self.area_of(node)
         c.holding_agv = None
         c.status = "in_port"
         c.current_node = node
+        c.move_count += 1
         c.last_moved_at = self._now
         # Always track in stock (the AGV may stop on a waypoint mid-route).
         self._inc_stock(node, 1)
+        if self._is_storage(node):
+            self.area_moves[node] = self.area_moves.get(node, 0) + 1
+            key = _activity_key(node, self.node_types.get(node, "waypoint"))
+            if key:
+                self.node_dropoffs[key] = self.node_dropoffs.get(key, 0) + 1
+            if to_area in self._storage_areas():
+                self.area_dropoffs[to_area] = self.area_dropoffs.get(to_area, 0) + 1
+        if from_area and to_area and from_area != to_area:
+            key = f"{from_area}->{to_area}"
+            self.throughput[key] = self.throughput.get(key, 0) + 1
+        self.moves.append({"t": self._now, "from": "", "to": node, "container": container_id})
 
     # ------------------------------------------------------------------
     # stock accounting
@@ -316,7 +334,13 @@ class ContainerLedger:
 
     def _dec_stock(self, node_id: str, amount: int) -> None:
         node_id = node_id or ""
-        self.stock[node_id] = max(0, self.stock.get(node_id, 0) - amount)
+        current = self.stock.get(node_id, 0)
+        if amount > current:
+            # Conservation invariant break: more stock removed than exists at
+            # this node. Clamp to prevent negative counts, but this signals a
+            # bug in the caller or a missed pickup.
+            pass
+        self.stock[node_id] = max(0, current - amount)
         area = self.area_of(node_id)
         if area in self.areas:
             self.areas[area] = max(0, self.areas[area] - amount)

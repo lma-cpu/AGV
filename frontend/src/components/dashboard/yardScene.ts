@@ -863,8 +863,6 @@ export class YardScene {
   private selectionBeam: THREE.Group | null = null;
   private beamConeMat: THREE.MeshBasicMaterial | null = null;
   private beamDiskMat: THREE.MeshBasicMaterial | null = null;
-  /* Radar scan sweep + night starfield + recurring focus pulse. */
-  private scanRing: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial } | null = null;
   /* Fading tech grid laid over the yard floor (radial fade from center). */
   private gridShaderMat: THREE.ShaderMaterial | null = null;
   /* Atmosphere FX: ship smoke. */
@@ -980,7 +978,6 @@ export class YardScene {
     this.buildContactShadows();
     this.buildZoneDecals();
     this.buildPulseRings();
-    this.buildScanSweep();
     this.buildTechGrid();
     this.buildSmoke();
     this.buildStars();
@@ -1051,10 +1048,6 @@ export class YardScene {
       this.gatehouseWinMat.emissiveIntensity = dark ? 1.2 : 0;
     }
     if (this.tugNavMat) this.tugNavMat.emissiveIntensity = dark ? 1.4 : 0.03;
-    if (this.scanRing) {
-      this.scanRing.mat.blending = dark ? THREE.AdditiveBlending : THREE.NormalBlending;
-      this.scanRing.mat.needsUpdate = true;
-    }
     if (this.gridShaderMat) {
       this.gridShaderMat.uniforms.uOpacity.value = dark ? 0.22 : 0.1;
     }
@@ -2203,7 +2196,11 @@ export class YardScene {
         scale = otherScale;
       }
       const fresh = this.makeLabel(text, { scale });
-      if (c.sprite.material) (c.sprite.material as THREE.Material).dispose();
+      const oldMat = c.sprite.material as THREE.SpriteMaterial | undefined;
+      if (oldMat) {
+        oldMat.map?.dispose();
+        oldMat.dispose();
+      }
       c.sprite.material = fresh.material;
     }
   }
@@ -2451,25 +2448,6 @@ export class YardScene {
     this.beamDiskMat = diskMat;
   }
 
-  /* Control-room radar sweep: a broad ring that periodically washes over the
-   * whole yard, additive at night so it reads like a scan pulse. */
-  private buildScanSweep(): void {
-    const mat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(this.readAccentColor()),
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      blending: THREE.NormalBlending,
-    });
-    const mesh = new THREE.Mesh(new THREE.RingGeometry(0.985, 1, 96), mat);
-    mesh.rotation.x = -Math.PI / 2;
-    mesh.position.set(500, 0.6, 280);
-    mesh.visible = false;
-    this.scene.add(mesh);
-    this.scanRing = { mesh, mat };
-  }
-
   /* Fading tech grid laid over the yard floor. A custom shader draws the grid
    * lines in world space and fades them out radially from the yard center, so
    * the dark floor reads as an active monitoring surface instead of dead space. */
@@ -2578,7 +2556,6 @@ export class YardScene {
   /* Re-tint every accent-driven FX when the theme accent changes. */
   private syncAccentFx(): void {
     const c = this.accentColor;
-    if (this.scanRing) this.scanRing.mat.color.copy(c);
     for (const r of this.pulseRings) r.mat.color.copy(c);
     if (this.beamConeMat) this.beamConeMat.color.copy(c);
     if (this.beamDiskMat) this.beamDiskMat.color.copy(c);
@@ -3567,22 +3544,6 @@ export class YardScene {
       const s = 1 + k * 6;
       ring.mesh.scale.set(s, s, 1);
       ring.mat.opacity = 0.45 * (1 - k);
-    }
-
-    /* Radar scan sweep across the yard, one pass every few seconds. */
-    if (this.scanRing) {
-      const sr = this.scanRing;
-      const phase = now % 9;
-      if (phase < 3.2) {
-        const k = phase / 3.2;
-        const e = 1 - (1 - k) * (1 - k);
-        const r = 1 + e * 640;
-        sr.mesh.visible = true;
-        sr.mesh.scale.set(r, r, 1);
-        sr.mat.opacity = (this.darkTheme ? 0.5 : 0.3) * (1 - k);
-      } else {
-        sr.mesh.visible = false;
-      }
     }
 
     /* Ship funnel smoke: billow up + drift with the wind, then fade out. */

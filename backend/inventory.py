@@ -57,7 +57,8 @@ class ContainerInventory:
     def put(self, node: str, amount: int = 1) -> int:
         if node not in self.counts:
             return 0
-        self.counts[node] = self.counts.get(node, 0) + amount
+        amount = max(0, amount)
+        self.counts[node] += amount
         return amount
 
     def to_dict(self) -> Dict[str, int]:

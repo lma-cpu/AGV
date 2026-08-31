@@ -1,6 +1,10 @@
 #!/bin/bash
 set -e
 
+# Resolve to the repo root regardless of where the script is invoked from.
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$ROOT"
+
 echo "=== HarborFlow — AGV Fleet Management ==="
 echo ""
 
@@ -13,8 +17,7 @@ echo "  Backend PID: $BACKEND_PID"
 
 # Start frontend
 echo "[2/2] Starting frontend (Vite)..."
-cd frontend
-npm run dev &
+npm run dev --prefix frontend &
 FRONTEND_PID=$!
 echo "  Frontend PID: $FRONTEND_PID"
 

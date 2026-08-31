@@ -21,7 +21,7 @@ export function useWebSocket() {
       const key = JSON.stringify(spec ?? null);
       if (key !== lastSpecRef.current) {
         lastSpecRef.current = key;
-        if (spec) setActiveSpec(spec);
+        setActiveSpec(spec ?? null);
       }
     };
 

@@ -31,6 +31,7 @@ class AnomalyDetector:
         # Bounded deque prevents full-wipe windows; oldest IDs are evicted.
         self._seen_event_ids: deque[str] = deque(maxlen=5000)
         self._thrash_last_fired: dict[str, float] = {}
+        self._last_reroute_seen: dict[str, float] = {}
         # Episode latches: these conditions persist for minutes, and without a
         # latch the 5s scan re-emitted identical alerts ~120× for one AGV —
         # flooding the event stream, the notification bell and full-run
@@ -109,6 +110,7 @@ class AnomalyDetector:
             if "reroute" in message or "conflict" in message:
                 agv_id = event.get("agv_id", "")
                 if agv_id:
+                    self._last_reroute_seen[agv_id] = now
                     self.reroute_counts[agv_id] = self.reroute_counts.get(agv_id, 0) + 1
                     # Re-fire at most once per minute per AGV instead of every scan
                     if (
@@ -123,19 +125,26 @@ class AnomalyDetector:
                             agv_id=agv_id,
                             detected_at=now,
                         ))
-            # Prune stale counts (no reroute event in 5 minutes)
-            stale_agvs = [a for a, c in self.reroute_counts.items()
-                          if now - self._thrash_last_fired.get(a, -1e9) > 300]
+            # Prune stale counts (no reroute event in 5 minutes) using the
+            # last-seen timestamp, not the last-alert-fired time — otherwise
+            # below-threshold counts are wiped every scan cycle.
+            stale_agvs = [a for a in self.reroute_counts
+                          if now - self._last_reroute_seen.get(a, -1e9) > 300]
             for a in stale_agvs:
                 self.reroute_counts.pop(a, None)
+                self._last_reroute_seen.pop(a, None)
 
-        # Congestion check
+        # Congestion check — count only the next node each en-route AGV is
+        # heading into (the immediate bottleneck), not the entire remaining
+        # path, so distant shared corridors don't cause false positives.
         node_usage: dict[str, int] = {}
         for agv in agvs:
             if agv.get("is_crane"):
                 continue
             if agv["status"] == "en_route" and agv.get("path"):
-                for node in agv["path"][agv.get("path_index", 0):]:
+                idx = agv.get("path_index", 0)
+                if idx < len(agv["path"]):
+                    node = agv["path"][max(0, idx)]
                     node_usage[node] = node_usage.get(node, 0) + 1
         for node_id, count in node_usage.items():
             # Same latch treatment: refire per node at most once a minute.

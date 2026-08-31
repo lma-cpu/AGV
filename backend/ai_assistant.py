@@ -482,7 +482,7 @@ class AIAssistant:
         return "\n".join(lines)
 
     async def health(self) -> bool:
-        """Cheap reachability check against OpenRouter API."""
+        """Cheap reachability check against the configured endpoint."""
         if not self.base_url:
             return False
         try:
@@ -492,7 +492,26 @@ class AIAssistant:
                 headers=self._get_request_headers(),
                 timeout=5.0,
             )
-            return resp.status_code == 200
+            # Some OpenAI-compatible endpoints (local servers, some proxies) do
+            # not implement GET /models but still serve chat completions.
+            if resp.status_code == 200:
+                return True
+            if resp.status_code in (404, 405):
+                # Endpoint reachable but no /models route — probe the chat
+                # endpoint with the shortest possible request instead.
+                probe = await client.post(
+                    self._get_chat_endpoint(),
+                    headers=self._get_request_headers(),
+                    json={
+                        "model": self.model,
+                        "messages": [{"role": "user", "content": "ping"}],
+                        "max_tokens": 1,
+                        "stream": False,
+                    },
+                    timeout=5.0,
+                )
+                return probe.status_code == 200
+            return False
         except Exception:
             return False
 
@@ -645,7 +664,7 @@ class AIAssistant:
             return await self._run_what_if(args)
 
         live = self.planner.live if self.planner is not None else None
-        if live is None:
+        if live is None or getattr(live, "fleet", None) is None:
             return "The live simulation is not available."
 
         if name == "get_kpis":
@@ -777,7 +796,8 @@ class AIAssistant:
                 body = {"error": resp.text}
             if resp.status_code == 200:
                 reply = self._extract_reply(body)
-                self._remember(message, reply)
+                if reply and reply != "No response from model.":
+                    self._remember(message, reply)
                 return reply
             raw_text = resp.text[:500]
             err_detail = self._extract_reply(body)

@@ -131,7 +131,7 @@ async def simulation_loop() -> None:
             payload["tasks"] = tasks
 
             # Spec: only when the scenario changes.
-            if active_spec is not _last_spec_sent:
+            if active_spec != _last_spec_sent:
                 payload["spec"] = active_spec
                 _last_spec_sent = active_spec
 
@@ -189,6 +189,9 @@ def _check_login_rate_limit(ip: str) -> bool:
     if len(attempts) >= _LOGIN_MAX:
         return False
     attempts.append(now)
+    # Remove empty entries to prevent unbounded growth
+    if not attempts:
+        _login_attempts.pop(ip, None)
     return True
 
 app.add_middleware(
@@ -338,15 +341,15 @@ def _assignment_failure_reason(simulation, task, agv_id: str) -> str:
 def assign_task(task_id: str, body: dict):
     agv_id = body.get("agv_id", "")
     if simulation.fleet.get_agv(agv_id) is None:
-        return {"error": "AGV not found"}
+        return JSONResponse({"error": "AGV not found"}, status_code=404)
 
     task = simulation.task_mgr.get_task(task_id)
     if task is None:
-        return {"error": "Task not found"}
+        return JSONResponse({"error": "Task not found"}, status_code=404)
 
     result = simulation.assign_task_to_agv(task_id, agv_id, "assigned")
     if not result:
-        return {"error": _assignment_failure_reason(simulation, task, agv_id)}
+        return JSONResponse({"error": _assignment_failure_reason(simulation, task, agv_id)}, status_code=409)
     return result
 
 
@@ -374,7 +377,7 @@ def replan_agv(agv_id: str, body: dict | None = None):
         task = simulation.task_mgr.get_task(agv.current_task_id)
         pickup = None
         if task is not None:
-            remaining = agv.path[min(agv.path_index, len(agv.path) - 1):]
+            remaining = agv.path[max(0, min(agv.path_index, len(agv.path) - 1)):]
             pickup = task.pickup_node if task.pickup_node in remaining[1:] else None
         result = simulation.fleet.replan(agv_id, pickup_node=pickup)
         if result:
@@ -603,10 +606,10 @@ def configure_live_sim(body: dict):
     try:
         spec = ScenarioSpec.model_validate(spec_dict)
     except Exception as exc:
-        return {"error": f"Invalid spec: {exc}"}
+        return JSONResponse({"error": f"Invalid spec: {exc}"}, status_code=400)
     errors = validate_spec(spec)
     if errors:
-        return {"error": "; ".join(errors)}
+        return JSONResponse({"error": "; ".join(errors)}, status_code=400)
 
     new_sim = Simulation(spec_to_config(spec))
     new_sim.start()
@@ -614,13 +617,15 @@ def configure_live_sim(body: dict):
     # survive a scenario being applied to the live sim.
     new_sim.anomaly_detector.low_battery_threshold = simulation.anomaly_detector.low_battery_threshold
     new_sim.anomaly_detector.stuck_threshold_s = simulation.anomaly_detector.stuck_threshold_s
-    simulation = new_sim
-    active_spec = spec.model_dump()
-    planner.live = simulation
+    # Reset tracking globals BEFORE swapping the simulation reference to avoid
+    # broadcasting stale state on the first tick after reconfigure.
     global _last_completed_len, _last_spec_sent, _last_graph_sig
     _last_completed_len = 0
     _last_spec_sent = None
     _last_graph_sig = None
+    simulation = new_sim
+    active_spec = spec.model_dump()
+    planner.live = simulation
     return {"status": "ok", "spec": active_spec, "kpis": simulation.kpis()}
 
 

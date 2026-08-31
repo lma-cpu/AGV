@@ -176,8 +176,12 @@ class FleetManager:
         # Clear congestion from edges AGVs have left before applying new counts;
         # otherwise stale counts accumulate forever and skew routing.
         for key in self._congested_edges - edge_counts.keys():
+            # Setting congestion on a removed/missing edge is a silent no-op,
+            # so drop the stale key explicitly to keep the set bounded.
             self.graph.set_congestion(key[0], key[1], 0)
-        self._congested_edges = set(edge_counts)
+        # Only track edges that still exist in the graph (removed edges would
+        # otherwise linger in _congested_edges forever as a leak).
+        self._congested_edges = {k for k in edge_counts if k in self.graph.edges}
         for (n1, n2), count in edge_counts.items():
             self.graph.set_congestion(n1, n2, count)
 

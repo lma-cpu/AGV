@@ -12,6 +12,7 @@ flow through an injected clock and any randomness through a seeded RNG.
 
 from __future__ import annotations
 
+import math
 import random
 import statistics
 import time
@@ -223,7 +224,7 @@ class Simulation:
         charging-route reserve, matching FleetManager._battery_needed_for_path."""
         if node_a == node_b:
             return 0.0
-        res = self.fleet._search(node_a, node_b, "feas", self.config.agv_speed)
+        res = self.fleet._search(node_a, node_b, "_planner", self.config.agv_speed)
         if not res or not res.path:
             return None
         distance = self.fleet._path_distance(res.path)
@@ -549,8 +550,8 @@ class Simulation:
 
     def _distance(self, agv, target) -> float:
         if target is None:
-            return 0.0
-        return (agv.x - target.x) ** 2 + (agv.y - target.y) ** 2
+            return float("inf")
+        return math.sqrt((agv.x - target.x) ** 2 + (agv.y - target.y) ** 2)
 
     def auto_assign_pending_tasks(self) -> None:
         pending_tasks = sorted(

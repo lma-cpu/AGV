@@ -101,15 +101,26 @@ function App() {
     const init = async () => {
       useAuth.getState().hydrate();
       let required = false;
-      try {
-        // Bounded boot probe: without a timeout a hanging backend would
-        // leave the splash screen up forever.
-        required = await Promise.race([
-          getAuthStatus().then((r) => r.required),
-          new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 5000)),
-        ]);
-      } catch {
-        required = false;
+      // Bounded boot probe with retries: a single 5s timeout could false-negative
+      // a slow-but-healthy backend and leave the app shelled with no auth. Retry
+      // with backoff so a genuinely-reachable backend is eventually discovered.
+      for (let attempt = 0; attempt < 3; attempt++) {
+        let timedOut = false;
+        const timer = new Promise<boolean>((resolve) =>
+          setTimeout(() => {
+            timedOut = true;
+            resolve(false);
+          }, 5000)
+        );
+        try {
+          required = await Promise.race([getAuthStatus().then((r) => r.required), timer]);
+        } catch {
+          required = false;
+          break; // hard failure — treat as no auth
+        }
+        if (!timedOut) break; // a real answer; stop retrying
+        // Timed out — back off and retry a slow-but-alive backend.
+        await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
       }
       useAuth.getState().setAuthRequired(required);
       if (required && useAuth.getState().token) {

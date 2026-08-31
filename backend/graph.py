@@ -220,6 +220,8 @@ class PortGraph:
             _, _, current = heapq.heappop(open_set)
             if current in closed:
                 continue
+            if blocked and current in blocked:
+                continue
 
             nodes_expanded += 1
             ts = time.perf_counter()
@@ -245,7 +247,7 @@ class PortGraph:
                 edge = self.get_edge(current, neighbor)
                 if edge is None:
                     continue
-                arrive_t = arrival[current] + edge.base_cost / max(px_speed, 0.1)
+                arrive_t = arrival[current] + self.edge_cost(current, neighbor) / max(px_speed, 0.1)
                 penalty = self.reservation_penalty(
                     reservation_table, reserved_by, neighbor, arrive_t, reservation_margin_s
                 )

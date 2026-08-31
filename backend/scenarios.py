@@ -379,6 +379,8 @@ def run_single(spec: ScenarioSpec, seed: int, dt: float = 0.1, record: bool = Fa
 
 
 def _aggregate(runs: list[RunResult]) -> dict:
+    if not runs:
+        return {"kpis": {}, "timeline": []}
     kpi_keys = sorted(set().union(*(r.kpis.keys() for r in runs)))
     aggregated: dict[str, dict] = {}
     for key in kpi_keys:
@@ -505,9 +507,9 @@ class ScenarioStore:
         def __enter__(self):
             self._store._lock.acquire()
             try:
-                self._conn.execute("BEGIN")
-            except Exception:
-                pass
+                self._conn.execute("BEGIN IMMEDIATE")
+            except sqlite3.OperatingError:
+                pass  # transaction may already be active (auto-transaction)
             return self._conn
 
         def __exit__(self, exc_type, exc_val, exc_tb):
@@ -524,15 +526,16 @@ class ScenarioStore:
         return self._ConnProxy(self)
 
     def _init_schema(self) -> None:
-        with self._conn() as c:
-            c.execute(
+        with self._lock:
+            self._raw_conn.execute(
                 "CREATE TABLE IF NOT EXISTS scenarios ("
                 "id TEXT PRIMARY KEY, name TEXT, spec_json TEXT, created_at REAL)"
             )
-            c.execute(
+            self._raw_conn.execute(
                 "CREATE TABLE IF NOT EXISTS results ("
                 "id TEXT PRIMARY KEY, scenario_id TEXT, result_json TEXT, created_at REAL)"
             )
+            self._raw_conn.commit()
 
     def create_scenario(self, spec: ScenarioSpec) -> str:
         sid = uuid.uuid4().hex[:8]

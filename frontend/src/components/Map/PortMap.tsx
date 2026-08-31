@@ -68,7 +68,6 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
   const fleetState = useFleetState();
   const animTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const stepIdxRef = useRef(-1);
-  const autoRanRef = useRef(false);
 
   // Instantaneous per-AGV speed (px/s) so trails can shift color by velocity.
   const lastPosRef = useRef<Map<string, { x: number; y: number; t: number }>>(new Map());
@@ -128,15 +127,23 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
       // Surface the failure in the popup — silently keeping the previous
       // (now wrong) path/stats is worse than no answer.
       setSearchError(err instanceof Error ? err.message : "Search failed");
-      autoRanRef.current = false; // allow the boot auto-run to retry
     }
   }, [localDijkstra, localEnd, localStart, setEndNode, setStartNode]);
 
+  // One-shot boot auto-run. It intentionally runs only once (a ref latch), so a
+  // down backend can't re-arm it into an A* request storm on every WS re-render
+  // (which previously triggered via the changing `runSearch` identity).
+  const bootRanRef = useRef(false);
+  const bootStartNode = useStore((s) => s.startNode);
+  const bootEndNode = useStore((s) => s.endNode);
+  const bootNodes = useStore((s) => s.graph.nodes.length);
   useEffect(() => {
-    if (!autoRun || graph.nodes.length === 0 || autoRanRef.current) return;
-    autoRanRef.current = true;
-    runSearch();
-  }, [autoRun, graph.nodes.length, runSearch, searchError]);
+    if (!autoRun || bootRanRef.current) return;
+    if (bootNodes === 0) return; // wait until the graph is loaded
+    bootRanRef.current = true;
+    void runSearch(bootStartNode, bootEndNode, false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoRun, bootNodes]);
 
   // Animation
   useEffect(() => {
