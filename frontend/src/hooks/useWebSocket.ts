@@ -7,13 +7,14 @@ import type { LiveKpis, ScenarioSpec } from "../types";
 export function useWebSocket() {
   const wsRef = useRef<WebSocket | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const notifiedIdsRef = useRef<Set<string>>(new Set());
   const lastSpecRef = useRef<string>("");
 
   useEffect(() => {
     const {
       setGraph, setFleet, setEvents, setTasks, setKpis,
-      setSimTime, setSimSpeed, setEngineVersion, setActiveSpec, addNotification,
+      setSimTime, setSimSpeed, setEngineVersion, setActiveSpec,
+      setContainerCounts, setInventory, setContainerFlow, setContainerState,
+      setBatteryThreshold,
     } = useStore.getState();
 
     const applySpec = (spec: ScenarioSpec | null | undefined) => {
@@ -36,12 +37,20 @@ export function useWebSocket() {
         ]);
         setGraph(graphData);
         setFleet(fleetData.agvs || []);
+        if (typeof fleetData.battery_threshold === "number") setBatteryThreshold(fleetData.battery_threshold);
         setEvents(eventsData.events || []);
         setTasks(tasksData);
         if (simData.kpis) setKpis(simData.kpis);
         if (typeof simData.sim_time === "number") setSimTime(simData.sim_time);
         if (typeof simData.speed === "number") setSimSpeed(simData.speed);
         if (simData.engine_version) setEngineVersion(simData.engine_version);
+        if (simData.container_counts) setContainerCounts(simData.container_counts);
+        if (simData.fleet?.inventory) setInventory(simData.fleet.inventory);
+        if (simData.fleet?.container_flow) setContainerFlow(simData.fleet.container_flow);
+        if (simData.fleet?.container_state) {
+          setContainerState(simData.fleet.container_state);
+          setInventory(simData.fleet.container_state.stock ?? {});
+        }
         applySpec(simData.spec);
       } catch {
         // 401 already logged out via apiReq; otherwise rely on live WS updates
@@ -69,6 +78,13 @@ export function useWebSocket() {
             // so a missing graph field means "keep the current one".
             if (data.graph) setGraph(data.graph);
             if (data.fleet?.agvs) setFleet(data.fleet.agvs);
+            if (typeof data.fleet?.battery_threshold === "number") setBatteryThreshold(data.fleet.battery_threshold);
+            if (data.fleet?.inventory) setInventory(data.fleet.inventory);
+            if (data.fleet?.container_flow) setContainerFlow(data.fleet.container_flow);
+            if (data.fleet?.container_state) {
+              setContainerState(data.fleet.container_state);
+              setInventory(data.fleet.container_state.stock ?? {});
+            }
             if (data.tasks) {
               const prev = useStore.getState().tasks;
               setTasks({
@@ -79,19 +95,9 @@ export function useWebSocket() {
             }
             if (data.kpis) setKpis(data.kpis as LiveKpis);
             if (typeof data.sim_time === "number") setSimTime(data.sim_time);
+            if (data.container_counts) setContainerCounts(data.container_counts as Record<string, number>);
             if (data.spec) applySpec(data.spec as ScenarioSpec);
-            if (data.events) {
-              setEvents(data.events);
-              for (const ev of data.events) {
-                if (ev.severity && ev.severity !== "info" && ev.id && !notifiedIdsRef.current.has(ev.id)) {
-                  notifiedIdsRef.current.add(ev.id);
-                  addNotification(ev);
-                }
-              }
-              // Ids are tiny; never clear the set — clearing would re-notify
-              // alerts still present in the rolling event window.
-              if (notifiedIdsRef.current.size > 5000) notifiedIdsRef.current.clear();
-            }
+            if (data.events) setEvents(data.events);
           }
         } catch {
           // ignore parse errors

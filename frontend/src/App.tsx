@@ -11,10 +11,10 @@ import Toasts from "./components/ui/Toasts";
 import DashboardView from "./components/dashboard/DashboardView";
 import YardView from "./components/Yard/YardView";
 import AnalyticsView from "./components/Analytics/AnalyticsView";
-import ReportsView from "./components/Reports/ReportsView";
 import SimulationView from "./components/Simulation/SimulationView";
 import FleetView from "./components/Fleet/FleetView";
 import TasksView from "./components/Tasks/TasksView";
+import PrologView from "./components/Prolog/PrologView";
 import SettingsView from "./components/Settings/SettingsView";
 import AIChat from "./components/AI/AIChat";
 import LoginView from "./components/auth/LoginView";
@@ -24,9 +24,9 @@ const VIEW_COMPONENTS: Record<ViewType, React.ComponentType> = {
   dashboard: DashboardView,
   fleet: FleetView,
   tasks: TasksView,
+  prolog: PrologView,
   yard: YardView,
   analytics: AnalyticsView,
-  reports: ReportsView,
   simulation: SimulationView,
   settings: SettingsView,
 };
@@ -36,7 +36,7 @@ function BootSplash() {
     <div className="min-h-screen w-full bg-canvas text-ink antialiased flex items-center justify-center">
       <div className="flex flex-col items-center gap-3">
         <span className="w-6 h-6 rounded-full border-2 border-line border-t-accent animate-spin" />
-        <span className="text-[10px] font-mono uppercase tracking-[0.16em] text-ink-faint">HarborFlow</span>
+        <span className="text-xs font-mono uppercase tracking-[0.16em] text-ink-faint">HarborFlow</span>
       </div>
     </div>
   );

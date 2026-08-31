@@ -1,5 +1,6 @@
 import { create } from "zustand";
-import type { AGV, GraphData, LogEvent, ViewType, TasksData, LiveKpis, ScenarioSpec } from "../types";
+import type { AGV, GraphData, LogEvent, ViewType, TasksData, LiveKpis, ScenarioSpec, ContainerState } from "../types";
+import { DEFAULT_LOW_BATTERY_THRESHOLD as DEFAULT_BATTERY_THRESHOLD } from "../helpers/battery";
 
 export interface Toast {
   id: string;
@@ -12,11 +13,11 @@ interface AppState {
   fleet: AGV[];
   events: LogEvent[];
   selectedAgvId: string | null;
+  selectedCraneId: string | null;
   tasks: TasksData;
   aiChatOpen: boolean;
   aiUnread: number;
   astroPopupOpen: boolean;
-  notifications: LogEvent[];
   toasts: Toast[];
   view: ViewType;
   startNode: string;
@@ -31,17 +32,21 @@ interface AppState {
   simSpeed: number;
   engineVersion: string;
   activeSpec: ScenarioSpec | null;
+  containerCounts: Record<string, number>;
+  inventory: Record<string, number>;
+  containerFlow: Record<string, number>;
+  containerState: ContainerState | null;
+  batteryThreshold: number;
 
   setGraph: (g: GraphData) => void;
   setFleet: (agvs: AGV[]) => void;
   setEvents: (e: LogEvent[]) => void;
   selectAgv: (id: string | null) => void;
+  selectCrane: (id: string | null) => void;
   setTasks: (t: TasksData) => void;
   setAiChatOpen: (v: boolean) => void;
   setAiUnread: (v: number) => void;
   setAstroPopupOpen: (v: boolean) => void;
-  addNotification: (e: LogEvent) => void;
-  clearNotifications: () => void;
   pushToast: (message: string, tone?: Toast["tone"]) => void;
   dismissToast: (id: string) => void;
   setView: (v: ViewType) => void;
@@ -58,6 +63,11 @@ interface AppState {
   setSimSpeed: (v: number) => void;
   setEngineVersion: (v: string) => void;
   setActiveSpec: (s: ScenarioSpec | null) => void;
+  setContainerCounts: (c: Record<string, number>) => void;
+  setInventory: (c: Record<string, number>) => void;
+  setContainerFlow: (c: Record<string, number>) => void;
+  setContainerState: (c: ContainerState | null) => void;
+  setBatteryThreshold: (v: number) => void;
 }
 
 export const useStore = create<AppState>((set) => ({
@@ -65,11 +75,11 @@ export const useStore = create<AppState>((set) => ({
   fleet: [],
   events: [],
   selectedAgvId: null,
+  selectedCraneId: null,
   tasks: { pending: [], active: [], completed: [] },
   aiChatOpen: false,
   aiUnread: 0,
   astroPopupOpen: false,
-  notifications: [],
   toasts: [],
   view: "dashboard",
   startNode: "M-0",
@@ -84,17 +94,21 @@ export const useStore = create<AppState>((set) => ({
   simSpeed: 1,
   engineVersion: "",
   activeSpec: null,
+  containerCounts: {},
+  inventory: {},
+  containerFlow: {},
+  containerState: null,
+  batteryThreshold: DEFAULT_BATTERY_THRESHOLD,
 
   setGraph: (g) => set({ graph: g }),
   setFleet: (agvs) => set({ fleet: agvs }),
   setEvents: (e) => set({ events: e }),
   selectAgv: (id) => set({ selectedAgvId: id }),
+  selectCrane: (id) => set({ selectedCraneId: id }),
   setTasks: (t) => set({ tasks: t }),
   setAiChatOpen: (v) => set({ aiChatOpen: v }),
   setAiUnread: (v) => set({ aiUnread: v }),
   setAstroPopupOpen: (v) => set({ astroPopupOpen: v }),
-  addNotification: (e) => set((s) => ({ notifications: [...s.notifications, e].slice(-50) })),
-  clearNotifications: () => set({ notifications: [] }),
   pushToast: (message, tone = "info") =>
     set((s) => ({ toasts: [...s.toasts, { id: crypto.randomUUID(), message, tone }].slice(-4) })),
   dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
@@ -112,4 +126,9 @@ export const useStore = create<AppState>((set) => ({
   setSimSpeed: (v) => set({ simSpeed: v }),
   setEngineVersion: (v) => set({ engineVersion: v }),
   setActiveSpec: (s) => set({ activeSpec: s }),
+  setContainerCounts: (c) => set({ containerCounts: c }),
+  setInventory: (c) => set({ inventory: c }),
+  setContainerFlow: (c) => set({ containerFlow: c }),
+  setContainerState: (c) => set({ containerState: c }),
+  setBatteryThreshold: (v) => set({ batteryThreshold: v }),
 }));

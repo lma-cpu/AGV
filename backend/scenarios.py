@@ -42,11 +42,11 @@ class ScenarioSpec(BaseModel):
     model_config = ConfigDict(extra="forbid", validate_assignment=True)
 
     name: str = "Untitled scenario"
-    fleet_size: int = Field(default=8, ge=1, le=40)
-    crane_count: int = Field(default=2, ge=0, le=8)
+    fleet_size: int = Field(default=12, ge=1, le=100)
+    crane_count: int = Field(default=2, ge=0, le=50)
     battery_threshold: float = Field(default=35.0, ge=0, le=100)
     charge_rate: float = Field(default=8.0, ge=0.1, le=50)
-    battery_drain_rate: float = Field(default=0.25, ge=0.01, le=5.0)
+    battery_drain_rate: float = Field(default=0.15, ge=0.01, le=5.0)
     agv_speed: float = Field(default=2.0, ge=0.5, le=8.0)
     algorithm: str = Field(default="astar", pattern="^(astar|dijkstra)$")
     assignment_policy: str = Field(default="prolog", pattern="^(first_idle|nearest|highest_battery|round_robin|prolog)$")
@@ -59,7 +59,7 @@ class ScenarioSpec(BaseModel):
     task_mode: str = Field(default="arrival", pattern="^(list|arrival)$")
     task_list: list[list[str]] = Field(default_factory=list)
     task_arrival_rate: float = Field(default=1.0, ge=0.0, le=30.0)
-    task_count: int = Field(default=12, ge=1, le=500)
+    task_count: int = Field(default=12, ge=0, le=500)
     seeds: int = Field(default=1, ge=1, le=10)
     sim_time_cap: float = Field(default=7200.0, ge=60.0, le=86400.0)
     warmup_s: float = Field(default=60.0, ge=0.0)
@@ -68,6 +68,9 @@ class ScenarioSpec(BaseModel):
     record_interval_s: float = Field(default=0.5, ge=0.1, le=10.0)
     agv_cost_per_hour: float = Field(default=25.0, ge=0.0)
     energy_cost_per_battery_pct: float = Field(default=0.05, ge=0.0)
+    container_seed: dict[str, int] | None = None
+    workflow_mix: float = Field(default=1.0, ge=0.0, le=1.0)
+    import_share: float = Field(default=0.7, ge=0.0, le=1.0)
 
 
 def validate_spec(spec: ScenarioSpec) -> list[str]:
@@ -138,6 +141,9 @@ def spec_to_config(spec: ScenarioSpec) -> SimConfig:
         agv_cost_per_hour=spec.agv_cost_per_hour,
         energy_cost_per_battery_pct=spec.energy_cost_per_battery_pct,
         kpi_sample_interval_s=5.0,
+        container_seed=spec.container_seed,
+        workflow_mix=spec.workflow_mix,
+        import_share=spec.import_share,
     )
 
 

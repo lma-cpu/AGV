@@ -34,55 +34,55 @@ type Palette = {
 };
 
 const NIGHT: Palette = {
-  skyTop: [7, 10, 22],
-  skyMid: [12, 18, 38],
-  skyHorizon: [22, 32, 60],
-  far: [16, 26, 48],
-  crane: [28, 42, 74],
-  craneLine: [37, 54, 94],
-  waterTop: [14, 23, 48],
-  waterDeep: [8, 13, 29],
+  skyTop: [8, 8, 10],
+  skyMid: [16, 16, 20],
+  skyHorizon: [28, 28, 34],
+  far: [22, 22, 27],
+  crane: [42, 42, 48],
+  craneLine: [56, 56, 63],
+  waterTop: [18, 18, 22],
+  waterDeep: [10, 10, 12],
   boxCols: [
-    [30, 48, 82],
-    [35, 54, 92],
-    [26, 42, 72],
+    [38, 38, 44],
+    [48, 48, 55],
+    [30, 30, 36],
   ],
-  shipHull: [21, 36, 62],
+  shipHull: [26, 26, 32],
   shipDeck: [
-    [37, 64, 110],
-    [44, 77, 122],
-    [31, 51, 87],
+    [50, 50, 58],
+    [58, 58, 66],
+    [42, 42, 50],
   ],
-  shipCabin: [27, 44, 78],
-  line: "rgba(140,170,255,0.22)",
-  star: "200,215,255",
-  shimmer: "rgba(120,150,220,0.10)",
+  shipCabin: [36, 36, 42],
+  line: "rgba(255,255,255,0.12)",
+  star: "255,255,255",
+  shimmer: "rgba(255,255,255,0.06)",
 };
 
 const DAY: Palette = {
-  skyTop: [150, 209, 240],
-  skyMid: [196, 228, 248],
-  skyHorizon: [224, 241, 252],
-  far: [176, 201, 226],
-  crane: [150, 176, 204],
-  craneLine: [128, 158, 192],
-  waterTop: [54, 112, 168],
-  waterDeep: [34, 84, 138],
+  skyTop: [226, 226, 231],
+  skyMid: [233, 233, 238],
+  skyHorizon: [240, 240, 244],
+  far: [212, 212, 219],
+  crane: [197, 197, 204],
+  craneLine: [178, 178, 187],
+  waterTop: [156, 156, 163],
+  waterDeep: [132, 132, 140],
   boxCols: [
-    [168, 186, 208],
-    [150, 172, 199],
-    [182, 198, 218],
+    [208, 208, 214],
+    [196, 196, 203],
+    [218, 218, 223],
   ],
-  shipHull: [86, 118, 154],
+  shipHull: [164, 164, 172],
   shipDeck: [
-    [120, 152, 186],
-    [134, 164, 196],
-    [104, 136, 172],
+    [182, 182, 189],
+    [192, 192, 199],
+    [172, 172, 180],
   ],
-  shipCabin: [98, 130, 164],
-  line: "rgba(255,255,255,0.35)",
+  shipCabin: [174, 174, 182],
+  line: "rgba(0,0,0,0.18)",
   star: "255,255,255",
-  shimmer: "rgba(120,170,220,0.14)",
+  shimmer: "rgba(0,0,0,0.10)",
 };
 
 const mix3 = (a: RGB, b: RGB, t: number): string => {
@@ -300,9 +300,9 @@ export default function LoginBackdrop() {
       ctx.globalCompositeOperation = "lighter";
       if (k < 1) {
         const g = ctx.createRadialGradient(W * 0.82, horizonY * 0.22, 0, W * 0.82, horizonY * 0.22, 90);
-        g.addColorStop(0, `rgba(220,224,255,${0.55 * (1 - k)})`);
-        g.addColorStop(0.12, `rgba(200,206,255,${0.28 * (1 - k)})`);
-        g.addColorStop(1, "rgba(200,206,255,0)");
+        g.addColorStop(0, `rgba(255,255,255,${0.55 * (1 - k)})`);
+        g.addColorStop(0.12, `rgba(255,255,255,${0.28 * (1 - k)})`);
+        g.addColorStop(1, "rgba(255,255,255,0)");
         ctx.fillStyle = g;
         ctx.beginPath();
         ctx.arc(W * 0.82, horizonY * 0.22, 90, 0, Math.PI * 2);
@@ -312,9 +312,9 @@ export default function LoginBackdrop() {
         const sx2 = W * 0.15;
         const sy2 = horizonY * 0.24;
         const g = ctx.createRadialGradient(sx2, sy2, 0, sx2, sy2, 100);
-        g.addColorStop(0, `rgba(255,250,230,${0.85 * k})`);
-        g.addColorStop(0.12, `rgba(255,244,210,${0.4 * k})`);
-        g.addColorStop(1, "rgba(255,244,210,0)");
+        g.addColorStop(0, `rgba(255,255,255,${0.35 * k})`);
+        g.addColorStop(0.12, `rgba(255,255,255,${0.18 * k})`);
+        g.addColorStop(1, "rgba(255,255,255,0)");
         ctx.fillStyle = g;
         ctx.beginPath();
         ctx.arc(sx2, sy2, 100, 0, Math.PI * 2);
@@ -358,8 +358,8 @@ export default function LoginBackdrop() {
       if (onscreen && pointer.y > waterTop) {
         ctx.globalCompositeOperation = "lighter";
         const g = ctx.createRadialGradient(pointer.x, pointer.y, 0, pointer.x, pointer.y, 120);
-        g.addColorStop(0, `rgba(120,150,255,${0.16 - 0.08 * k})`);
-        g.addColorStop(1, "rgba(120,150,255,0)");
+        g.addColorStop(0, `rgba(255,255,255,${0.16 - 0.08 * k})`);
+        g.addColorStop(1, "rgba(255,255,255,0)");
         ctx.fillStyle = g;
         ctx.beginPath();
         ctx.arc(pointer.x, pointer.y, 120, 0, Math.PI * 2);
@@ -375,14 +375,14 @@ export default function LoginBackdrop() {
         for (let i = 0; i < s.h; i++) {
           ctx.fillStyle = col;
           ctx.fillRect(s.x, qy - (i + 1) * 7, s.w, 6.4);
-          ctx.strokeStyle = mix3([140, 170, 255], [255, 255, 255], k).replace("rgb", "rgba").replace(")", `,${0.1 + 0.15 * k})`);
+          ctx.strokeStyle = mix3([210, 210, 215], [255, 255, 255], k).replace("rgb", "rgba").replace(")", `,${0.1 + 0.15 * k})`);
           ctx.lineWidth = 1;
           ctx.strokeRect(s.x, qy - (i + 1) * 7, s.w, 6.4);
         }
       }
 
       /* ----- quay line ----- */
-      ctx.fillStyle = mix3([30, 45, 80], [120, 150, 190], k).replace("rgb", "rgba").replace(")", `,${0.6 - 0.3 * k})`);
+      ctx.fillStyle = mix3([60, 60, 66], [180, 180, 186], k).replace("rgb", "rgba").replace(")", `,${0.6 - 0.3 * k})`);
       ctx.fillRect(0, qy, W, 4);
 
       /* ----- cranes ----- */
@@ -417,7 +417,7 @@ export default function LoginBackdrop() {
         ctx.fillRect(trx, boomY - 5, 5, 6);
 
         /* hook + cable */
-        ctx.strokeStyle = near ? "rgba(170,190,255,0.8)" : "rgba(150,170,220,0.55)";
+        ctx.strokeStyle = near ? "rgba(255,255,255,0.8)" : "rgba(255,255,255,0.5)";
         ctx.lineWidth = 1;
         const hookY = boomY + 4;
         ctx.beginPath();
@@ -427,9 +427,9 @@ export default function LoginBackdrop() {
 
         /* suspended container */
         const scY = hookY + 40 - c.lift * 26;
-        ctx.fillStyle = near ? mix3([49, 71, 122], [140, 165, 200], k) : mix3([34, 52, 92], [120, 148, 186], k);
+        ctx.fillStyle = near ? mix3([120, 120, 130], [152, 152, 160], k) : mix3([90, 90, 100], [138, 138, 146], k);
         ctx.fillRect(trx - 4, scY, 13, 7);
-        ctx.strokeStyle = near ? "rgba(180,200,255,0.5)" : "rgba(150,170,255,0.22)";
+        ctx.strokeStyle = near ? "rgba(255,255,255,0.5)" : "rgba(255,255,255,0.22)";
         ctx.strokeRect(trx - 4, scY, 13, 7);
 
         /* beacon at boom tip */
@@ -438,14 +438,14 @@ export default function LoginBackdrop() {
         const by = boomY - 4;
         ctx.globalCompositeOperation = "lighter";
         const g = ctx.createRadialGradient(bx, by, 0, bx, by, 16 + glow * 10);
-        g.addColorStop(0, `rgba(255,90,70,${(0.35 + glow * 0.4) * (1 - k * 0.55)})`);
-        g.addColorStop(1, "rgba(255,90,70,0)");
+        g.addColorStop(0, `rgba(255,255,255,${(0.35 + glow * 0.4) * (1 - k * 0.55)})`);
+        g.addColorStop(1, "rgba(255,255,255,0)");
         ctx.fillStyle = g;
         ctx.beginPath();
         ctx.arc(bx, by, 26 + glow * 10, 0, Math.PI * 2);
         ctx.fill();
         ctx.globalCompositeOperation = "source-over";
-        ctx.fillStyle = `rgba(255,120,90,${blink * (1 - k * 0.4)})`;
+        ctx.fillStyle = `rgba(255,255,255,${blink * (1 - k * 0.4)})`;
         ctx.beginPath();
         ctx.arc(bx, by, 2.2 + glow, 0, Math.PI * 2);
         ctx.fill();
@@ -459,7 +459,7 @@ export default function LoginBackdrop() {
       const sy = ship.y;
 
       /* wake */
-      ctx.strokeStyle = `rgba(200,225,255,${0.2 + 0.1 * k})`;
+      ctx.strokeStyle = `rgba(255,255,255,${0.2 + 0.1 * k})`;
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.moveTo(sx - 40, sy - 2);
@@ -477,7 +477,7 @@ export default function LoginBackdrop() {
       ctx.lineTo(sx - 36, sy + 12);
       ctx.closePath();
       ctx.fill();
-      ctx.strokeStyle = k < 0.5 ? "rgba(140,170,255,0.25)" : "rgba(255,255,255,0.4)";
+      ctx.strokeStyle = k < 0.5 ? "rgba(255,255,255,0.25)" : "rgba(255,255,255,0.4)";
       ctx.lineWidth = 1;
       ctx.stroke();
 
@@ -491,7 +491,7 @@ export default function LoginBackdrop() {
       ctx.fillStyle = mix3(NIGHT.shipCabin, DAY.shipCabin, k);
       ctx.fillRect(sx + 6, sy - 19, 13, 12);
       /* warm cabin light */
-      ctx.fillStyle = `rgba(255,200,120,${0.85 - 0.45 * k})`;
+      ctx.fillStyle = `rgba(255,255,255,${0.85 - 0.45 * k})`;
       ctx.fillRect(sx + 8.5, sy - 16, 3, 3);
       ctx.fillRect(sx + 13, sy - 16, 3, 3);
 
@@ -507,7 +507,7 @@ export default function LoginBackdrop() {
         const e = 1 - r.t;
         const radius = 4 + r.t * 70;
         ctx.lineWidth = 1.5 * e;
-        ctx.strokeStyle = `rgba(150,175,255,${e * 0.5})`;
+        ctx.strokeStyle = `rgba(255,255,255,${e * 0.5})`;
         ctx.beginPath();
         ctx.arc(r.x, r.y, radius, 0, Math.PI * 2);
         ctx.stroke();
@@ -525,7 +525,7 @@ export default function LoginBackdrop() {
         if (eb.x > W + 10) eb.x = -10;
         if (eb.x < -10) eb.x = W + 10;
         const tw = 0.3 + 0.3 * (0.5 + 0.5 * Math.sin(t * 1.1 + eb.phase));
-        ctx.fillStyle = `rgba(180,200,255,${tw * 0.7 * (1 - k * 0.6)})`;
+        ctx.fillStyle = `rgba(255,255,255,${tw * 0.7 * (1 - k * 0.6)})`;
         ctx.beginPath();
         ctx.arc(eb.x, eb.y, eb.r, 0, Math.PI * 2);
         ctx.fill();
@@ -536,14 +536,14 @@ export default function LoginBackdrop() {
       if (onscreen) {
         ctx.globalCompositeOperation = "lighter";
         const g = ctx.createRadialGradient(pointer.x, pointer.y, 0, pointer.x, pointer.y, 300);
-        g.addColorStop(0, `rgba(139,139,255,${0.1 - 0.05 * k})`);
-        g.addColorStop(1, "rgba(139,139,255,0)");
+        g.addColorStop(0, `rgba(255,255,255,${0.1 - 0.05 * k})`);
+        g.addColorStop(1, "rgba(255,255,255,0)");
         ctx.fillStyle = g;
         ctx.fillRect(0, 0, W, H);
         ctx.globalCompositeOperation = "source-over";
 
         ctx.lineWidth = 1.5;
-        ctx.strokeStyle = `rgba(199,199,255,${0.4 - 0.15 * k})`;
+        ctx.strokeStyle = `rgba(255,255,255,${0.4 - 0.15 * k})`;
         ctx.beginPath();
         ctx.arc(pointer.x, pointer.y, 11 + Math.sin(t * 3) * 1.5, 0, Math.PI * 2);
         ctx.stroke();
@@ -553,7 +553,7 @@ export default function LoginBackdrop() {
           const b = trail[kk];
           const p = kk / trail.length;
           ctx.lineWidth = 1 + p * 2.5;
-          ctx.strokeStyle = `rgba(180,185,255,${p * 0.18 * (1 - k * 0.5)})`;
+          ctx.strokeStyle = `rgba(255,255,255,${p * 0.18 * (1 - k * 0.5)})`;
           ctx.beginPath();
           ctx.moveTo(a.x, a.y);
           ctx.lineTo(b.x, b.y);

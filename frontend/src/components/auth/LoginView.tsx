@@ -97,14 +97,14 @@ export default function LoginView() {
             <Sailboat size={15} />
           </span>
           <div className="leading-none">
-            <div className="text-[11px] font-semibold tracking-[0.18em] text-ink/80 dark:text-white/85">HARBORFLOW</div>
-            <div className="mt-1 text-[9px] tracking-[0.22em] text-ink-faint dark:text-white/35">YARD OPERATING SYSTEM</div>
+            <div className="text-[13px] font-semibold tracking-[0.18em] text-ink/80 dark:text-white/85">HARBORFLOW</div>
+            <div className="mt-1 text-[11px] tracking-[0.22em] text-ink-faint dark:text-white/35">YARD OPERATING SYSTEM</div>
           </div>
         </div>
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className="inline-flex items-center gap-2 rounded-lg border border-accent/40 px-3.5 py-2 text-[10px] font-semibold tracking-[0.18em] text-accent-strong transition-colors hover:bg-accent/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+          className="inline-flex items-center gap-2 rounded-lg border border-accent/40 px-3.5 py-2 text-xs font-semibold tracking-[0.18em] text-accent-strong transition-colors hover:bg-accent/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
         >
           ACCESS TERMINAL
           <ArrowRight className="h-3.5 w-3.5" />
@@ -112,7 +112,7 @@ export default function LoginView() {
       </div>
 
       {/* Bottom status */}
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex items-end justify-between px-6 pb-5 sm:px-10 sm:pb-7 font-mono text-[9px] tracking-[0.2em] text-ink-faint dark:text-white/35">
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex items-end justify-between px-6 pb-5 sm:px-10 sm:pb-7 font-mono text-[11px] tracking-[0.2em] text-ink-faint dark:text-white/35">
         <div>
           ACCESS CONTROL: {authRequired ? "ACTIVE" : "OPEN"}
         </div>
@@ -146,14 +146,14 @@ export default function LoginView() {
                   initial="hidden"
                   animate="show"
                   variants={container}
-                  className="relative overflow-hidden rounded-2xl border border-line bg-white p-6 shadow-[0_8px_24px_-12px_rgba(2,6,23,0.18)] dark:border-white/10 dark:bg-[var(--color-card)] dark:shadow-[0_8px_24px_-12px_rgba(0,0,0,0.6)]"
+                  className="relative overflow-hidden rounded-2xl glass-panel border border-line bg-white p-6 shadow-[0_8px_24px_-12px_rgba(2,6,23,0.18)] dark:border-white/10 dark:bg-[var(--color-card)] dark:shadow-[0_8px_24px_-12px_rgba(0,0,0,0.6)]"
                 >
                 {/* Close */}
                 <button
                   type="button"
                   onClick={close}
                   aria-label="Close access terminal"
-                  className="absolute right-4 top-4 z-10 rounded-full border border-slate-900/10 bg-white/70 p-1.5 text-slate-500 transition-all duration-200 hover:rotate-90 hover:border-slate-900/25 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/60 dark:border-white/10 dark:bg-white/[0.06] dark:text-white/50 dark:hover:border-white/25 dark:hover:text-white"
+                  className="absolute right-4 top-4 z-10 rounded-full border border-slate-900/10 bg-white/70 p-1.5 text-slate-500 transition-all duration-200 hover:rotate-90 hover:border-slate-900/25 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 dark:border-white/10 dark:bg-white/[0.06] dark:text-white/50 dark:hover:border-white/25 dark:hover:text-white"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -170,9 +170,9 @@ export default function LoginView() {
 
                 <motion.form variants={item} onSubmit={submit} className="mt-6 space-y-4" noValidate>
                   <div>
-                    <label className="mb-2 block text-[11px] font-mono uppercase tracking-[0.14em] text-slate-500 dark:text-white/45">Username</label>
+                    <label className="mb-2 block text-[13px] font-mono uppercase tracking-[0.14em] text-slate-500 dark:text-white/45">Username</label>
                     <div className="group relative">
-                      <User className="absolute left-3.5 top-1/2 w-4 h-4 -translate-y-1/2 text-slate-400 transition-colors duration-300 group-focus-within:text-indigo-600 dark:text-white/35 dark:group-focus-within:text-indigo-300" />
+                      <User className="absolute left-3.5 top-1/2 w-4 h-4 -translate-y-1/2 text-slate-400 transition-colors duration-300 group-focus-within:text-accent-strong dark:text-white/35 dark:group-focus-within:text-accent-strong" />
                       <input
                         value={username}
                         onChange={(e) => setUsername(e.target.value)}
@@ -186,9 +186,9 @@ export default function LoginView() {
                   </div>
 
                   <div>
-                    <label className="mb-2 block text-[11px] font-mono uppercase tracking-[0.14em] text-slate-500 dark:text-white/45">Password</label>
+                    <label className="mb-2 block text-[13px] font-mono uppercase tracking-[0.14em] text-slate-500 dark:text-white/45">Password</label>
                     <div className="group relative">
-                      <Lock className="absolute left-3.5 top-1/2 w-4 h-4 -translate-y-1/2 text-slate-400 transition-colors duration-300 group-focus-within:text-indigo-600 dark:text-white/35 dark:group-focus-within:text-indigo-300" />
+                      <Lock className="absolute left-3.5 top-1/2 w-4 h-4 -translate-y-1/2 text-slate-400 transition-colors duration-300 group-focus-within:text-accent-strong dark:text-white/35 dark:group-focus-within:text-accent-strong" />
                       <input
                         type={showPw ? "text" : "password"}
                         value={password}
@@ -202,7 +202,7 @@ export default function LoginView() {
                         type="button"
                         onClick={() => setShowPw((v) => !v)}
                         aria-label={showPw ? "Hide password" : "Show password"}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 transition-colors hover:text-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/40 dark:text-white/35 dark:hover:text-white"
+                        className="absolute right-3 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 transition-colors hover:text-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 dark:text-white/35 dark:hover:text-white"
                       >
                         {showPw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                       </button>
@@ -215,7 +215,7 @@ export default function LoginView() {
                       checked={remember}
                       onChange={(e) => setRemember(e.target.checked)}
                       disabled={booting}
-                      className="h-4 w-4 rounded border-slate-300 text-indigo-500 transition-colors dark:border-white/20 dark:bg-white/10"
+                      className="h-4 w-4 rounded border-slate-300 text-accent transition-colors dark:border-white/20 dark:bg-white/10"
                       style={{ accentColor: "var(--color-accent)" }}
                     />
                     <span className="text-xs text-slate-600 dark:text-white/50">Keep me signed in on this device</span>
@@ -254,7 +254,7 @@ export default function LoginView() {
 
                 <motion.div
                   variants={item}
-                  className="mt-5 pt-4 border-t border-slate-900/10 flex items-center justify-center gap-1.5 text-[10px] font-mono text-slate-400 dark:border-white/[0.07] dark:text-white/30"
+                  className="mt-5 pt-4 border-t border-slate-900/10 flex items-center justify-center gap-1.5 text-xs font-mono text-slate-400 dark:border-white/[0.07] dark:text-white/30"
                 >
                   <ShieldCheck className="h-3 w-3" />
                   Signed sessions expire after 8 hours
@@ -277,7 +277,7 @@ export default function LoginView() {
             className="absolute inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-canvas/95 dark:bg-[var(--color-canvas)]/95"
           >
             <span className="h-6 w-6 rounded-full border-2 border-line border-t-accent animate-spin" />
-            <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-ink-faint">
+            <span className="font-mono text-xs uppercase tracking-[0.16em] text-ink-faint">
               Entering the port…
             </span>
           </motion.div>

@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { AlertTriangle, Activity, ChevronDown, Truck } from "lucide-react";
+import { Activity, ChevronDown, Truck, CheckCircle2, Printer } from "lucide-react";
 import { useStore } from "../../stores/useStore";
-import { Card, CardLabel, CardTitle, StatusBadge, ProgressBar, CountUp, kpiTones, Skeleton } from "../ui/ui";
-import { Donut, Bars } from "./charts";
+import { Card, CardLabel, CardTitle, StatusBadge, ProgressBar, CountUp, kpiTones, Skeleton, MiniStat } from "../ui/ui";
 import HeroScene from "./HeroScene";
-import { batteryColor, isChargingOrRouting, DEFAULT_LOW_BATTERY_THRESHOLD } from "../../helpers/battery";
-import { formatUtc } from "../../helpers/time";
+import { isChargingOrRouting } from "../../helpers/battery";
+import { formatUtc, formatSimClock } from "../../helpers/time";
 import { eventTargetView, focusEventTarget } from "../../helpers/events";
 import { activeCount, agvsOnly, cranesOnly } from "../../helpers/fleet";
 import type { LogEvent } from "../../types";
@@ -33,8 +32,8 @@ function KpiStat({
       {/* Same anatomy as <Stat/>: label above, number below — the HUD used to
           invert the order and read as a different design language. */}
       <span className="text-left min-w-0">
-        <span className="block text-[9px] font-mono uppercase tracking-[0.08em] text-ink-faint whitespace-nowrap truncate">{label}</span>
-        <span className="block mt-px text-sm font-bold text-ink leading-tight tabular-nums">{value}</span>
+        <span className="block text-[11px] font-mono uppercase tracking-[0.08em] text-ink-faint whitespace-nowrap truncate">{label}</span>
+        <span className="block mt-px text-base font-dot text-ink leading-tight tabular-nums">{value}</span>
       </span>
     </>
   );
@@ -60,12 +59,57 @@ function KpiDivider() {
   return <div className="w-px h-7 bg-slate-200/80 shrink-0" />;
 }
 
-function timeAgo(ts: number): string {
-  const s = Date.now() / 1000 - ts;
-  if (s < 5) return "just now";
-  if (s < 60) return `${Math.floor(s)}s ago`;
-  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
-  return `${Math.floor(s / 3600)}h ago`;
+/* ------------------------------------------------------------------ */
+/* Shift report (print) — task fulfillment + container ledger           */
+/* ------------------------------------------------------------------ */
+interface TaskReport {
+  pending: number;
+  active: number;
+  completed: number;
+  total: number;
+  completionRate: number;
+  /** Sim-time window applied to completions/durations; null = whole run. */
+  windowS: number | null;
+  completedInWindow: number;
+  avgMinutes: number | null;
+}
+
+interface ContainerReport {
+  picked: number;
+  dropped: number;
+  entered: number;
+  exited: number;
+  imports: number;
+  exports: number;
+  inTransit: number;
+  outbound: number;
+  stock: Record<string, number>;
+  totalStock: number;
+  throughput: Record<string, number>;
+}
+
+const AREA_LABELS: { key: string; label: string }[] = [
+  { key: "qc", label: "QC" },
+  { key: "block", label: "Block" },
+  { key: "yard", label: "Yard" },
+  { key: "gate", label: "Gate" },
+];
+
+/* Sim-time windows. Task timestamps are simulation seconds, so these
+   compare against the sim clock — wall-clock windows break when speed ≠ 1. */
+const WINDOWS: { key: string; label: string; long: string; seconds: number | null }[] = [
+  { key: "30m", label: "30m", long: "last 30m", seconds: 1800 },
+  { key: "1h", label: "1h", long: "last 1h", seconds: 3600 },
+  { key: "all", label: "All", long: "whole run", seconds: null },
+];
+
+const nowISO = () => new Date().toISOString().slice(0, 19).replace("T", " ");
+
+function fmtDur(s: number): string {
+  if (!s) return "—";
+  if (s < 60) return `${s.toFixed(0)}s`;
+  if (s < 3600) return `${(s / 60).toFixed(1)}m`;
+  return `${(s / 3600).toFixed(2)}h`;
 }
 
 /* ------------------------------------------------------------------ */
@@ -127,23 +171,52 @@ function summarizeGroup(g: EventGroup): { title: string; sub?: string } {
 /* Dashboard view                                                      */
 /* ------------------------------------------------------------------ */
 export default function DashboardView() {
-  const { graph, fleet, events, tasks, selectedAgvId, selectAgv, activeSpec } = useStore();
+  const { graph, fleet, events, tasks, selectedAgvId, selectAgv, selectedCraneId, selectCrane, kpis, inventory, containerState, simTime, activeSpec, engineVersion } = useStore();
+
+  // Shift report state — window selector + printable snapshot (same sheet the
+  // old Reports page produced, now owned by the two cards it summarizes).
+  const [winKey, setWinKey] = useState("all");
+  const [generatedAt, setGeneratedAt] = useState(nowISO);
+  const [printSheet, setPrintSheet] = useState<{
+    tasks: TaskReport;
+    containers: ContainerReport;
+    scenarioName: string;
+    engineVersion: string;
+    simDuration: number;
+    generatedAt: string;
+    winLong: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!printSheet) return;
+    // Give the browser a beat to commit the sheet's styles before the dialog
+    // opens — a single rAF raced the first paint in some engines.
+    const timer = setTimeout(() => window.print(), 60);
+    const after = () => setPrintSheet(null);
+    window.addEventListener("afterprint", after);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("afterprint", after);
+    };
+  }, [printSheet]);
+
+  const openPrintSheet = () => {
+    const stamp = nowISO();
+    setGeneratedAt(stamp);
+    setPrintSheet({
+      tasks: taskReport,
+      containers,
+      scenarioName: activeSpec?.name ?? "Live scenario",
+      engineVersion,
+      simDuration: simTime,
+      generatedAt: stamp,
+      winLong: win.long,
+    });
+  };
 
   // First WS push hasn't landed yet — render skeletons instead of zeros that
   // snap to real values a moment later.
   const dataReady = fleet.length > 0 && graph.nodes.length > 0;
-
-  // timeAgo() reads Date.now() at render; without a ticker the labels freeze
-  // until the next WS push forces a re-render.
-  const [, setTimeTick] = useState(0);
-  useEffect(() => {
-    const id = setInterval(() => setTimeTick((t) => t + 1), 30_000);
-    return () => clearInterval(id);
-  }, []);
-
-  // The low-battery count follows the configured charge threshold (scenario
-  // spec) instead of a hardcoded number that disagrees with every other view.
-  const lowBatteryThreshold = activeSpec?.battery_threshold ?? DEFAULT_LOW_BATTERY_THRESHOLD;
 
   const metrics = useMemo(() => {
     const fleetAgvs = agvsOnly(fleet);
@@ -152,11 +225,7 @@ export default function DashboardView() {
     const idle = fleetAgvs.filter((a) => a.status === "idle").length;
     const maintenance = fleetAgvs.filter((a) => a.status === "maintenance").length;
     const disabled = fleetAgvs.filter((a) => a.status === "disabled").length;
-    const avgBattery = fleetAgvs.length ? fleetAgvs.reduce((s, a) => s + a.battery, 0) / fleetAgvs.length : 0;
-    const minBattery = fleetAgvs.length ? Math.min(...fleetAgvs.map((a) => a.battery)) : 0;
-    const lowBattery = fleetAgvs.filter((a) => a.battery <= lowBatteryThreshold).length;
     const critical = events.filter((e) => e.severity === "critical").length;
-    const warnings = events.filter((e) => e.severity === "warning").length;
     const chargingStations = graph.nodes.filter((n) => n.type === "charging").length;
     // Same definition as the per-station tiles below: a station is occupied
     // when an AGV is charging there OR is routed/towed toward it.
@@ -173,43 +242,112 @@ export default function DashboardView() {
       idle,
       maintenance,
       disabled,
-      avgBattery,
-      minBattery,
-      lowBattery,
       critical,
-      warnings,
       chargingStations,
       stationsOccupied,
     };
-  }, [fleet, events, graph, lowBatteryThreshold]);
+  }, [fleet, events, graph]);
 
-  const batteryBreakdown = useMemo(() => {
-    // Same thresholds as batteryColor() for high, and the configured low
-    // threshold for the low bucket — the old hardcoded 20% disagreed with
-    // every threshold-driven surface.
-    const buckets = { high: 0, mid: 0, low: 0 };
-    for (const a of agvsOnly(fleet)) {
-      if (a.battery > 50) buckets.high += 1;
-      else if (a.battery > lowBatteryThreshold) buckets.mid += 1;
-      else buckets.low += 1;
+  // Per-block container stock + area occupancy + directed import/export
+  // throughput. Derives from the backend's new discrete container ledger
+  // (container_state) so the card reflects real port workload.
+  const containerStats = useMemo(() => {
+    const tp = containerState?.throughput ?? {};
+    const areas = containerState?.areas ?? {};
+    const counters = containerState?.counters ?? {};
+    const nodes: Record<string, { net: number }> = {};
+    for (const letter of ["a", "b", "c", "d", "e", "f"] as const) {
+      nodes[`${letter}-entry`] = { net: inventory[`${letter}-entry`] ?? 0 };
     }
-    return buckets;
-  }, [fleet, lowBatteryThreshold]);
+    return {
+      nodes,
+      areas: {
+        qc: areas.qc ?? 0,
+        block: areas.block ?? 0,
+        yard: areas.yard ?? 0,
+        gate: areas.gate ?? 0,
+        inTransit: containerState?.in_transit ?? 0,
+      },
+      flows: {
+        importsHandled: counters.imports_handled ?? 0,
+        exportsHandled: counters.exports_handled ?? 0,
+        picked: kpis?.containers_picked ?? 0,
+        dropped: kpis?.containers_dropped ?? 0,
+        exited: counters.exited ?? 0,
+      },
+      routes: {
+        qc_to_block: tp["qc->block"] ?? 0,
+        block_to_gate: tp["block->gate"] ?? 0,
+        gate_to_block: tp["gate->block"] ?? 0,
+        block_to_qc: tp["block->qc"] ?? 0,
+        to_yard: (tp["qc->yard"] ?? 0) + (tp["gate->yard"] ?? 0) + (tp["block->yard"] ?? 0),
+        from_yard: (tp["yard->block"] ?? 0) + (tp["yard->qc"] ?? 0) + (tp["yard->gate"] ?? 0),
+      },
+    };
+  }, [inventory, containerState, kpis]);
 
-  const taskBars = useMemo(
-    () => [
-      { label: "Pending", value: tasks.pending.length },
-      { label: "Active", value: tasks.active.length },
-      // Never cap silently — a capped bar flatlines and lies.
-      { label: "Done", value: tasks.completed.length },
-    ],
-    [tasks]
-  );
+  const win = WINDOWS.find((w) => w.key === winKey) ?? WINDOWS[2];
 
-  const alertEvents = useMemo(
-    () => events.filter((e) => e.severity !== "info").sort((a, b) => b.timestamp - a.timestamp).slice(0, 8),
-    [events]
-  );
+  const taskReport = useMemo<TaskReport>(() => {
+    const total = tasks.pending.length + tasks.active.length + tasks.completed.length;
+    const completionRate = total ? Math.round((tasks.completed.length / total) * 100) : 0;
+    const now = simTime;
+    const w = WINDOWS.find((x) => x.key === winKey)?.seconds ?? null;
+    const inWindow = (ts: number) => ts > 0 && (w === null || now - ts <= w);
+    const completedInWindow = tasks.completed.filter((t) => inWindow(t.completed_at || 0));
+    const durations = completedInWindow
+      .filter((t) => t.created_at)
+      .map((t) => (t.completed_at! - t.created_at) / 60);
+    const avgMinutes = durations.length ? durations.reduce((s, d) => s + d, 0) / durations.length : null;
+    return {
+      pending: tasks.pending.length,
+      active: tasks.active.length,
+      completed: tasks.completed.length,
+      total,
+      completionRate,
+      windowS: w,
+      completedInWindow: completedInWindow.length,
+      avgMinutes,
+    };
+  }, [tasks, simTime, winKey]);
+
+  // Cumulative container ledger — feeds the printable Containers table.
+  const containers = useMemo(() => {
+    const cs = containerState;
+    const counters = cs?.counters ?? {};
+    const totalStock = Object.values(inventory).reduce((s, n) => s + n, 0);
+    const areas = cs?.areas ?? {};
+    const hasAreas = Object.keys(areas).length > 0;
+    return {
+      picked: kpis?.containers_picked ?? 0,
+      dropped: kpis?.containers_dropped ?? 0,
+      entered: counters.entered ?? 0,
+      exited: counters.exited ?? 0,
+      imports: counters.imports_handled ?? 0,
+      exports: counters.exports_handled ?? 0,
+      inTransit: cs?.in_transit ?? 0,
+      outbound: cs?.outbound ?? 0,
+      stock: hasAreas ? areas : { qc: cs?.stock?.qc ?? 0, block: cs?.stock?.block ?? 0, yard: cs?.stock?.yard ?? 0, gate: cs?.stock?.gate ?? 0 },
+      totalStock,
+      throughput: cs?.throughput ?? {},
+    };
+  }, [containerState, inventory, kpis]);
+
+  // Schedule health: backlog vs. the realised moves/hour. Verdict is the
+  // ETC to clear the current pending queue, bucketed into on-track / at-risk /
+  // behind (clear when there is nothing left to do).
+  const schedule = useMemo(() => {
+    const backlog = tasks.pending.length;
+    const movesPerHour = kpis?.moves_per_hour ?? 0;
+    const etcS = movesPerHour > 0 ? (backlog / movesPerHour) * 3600 : null;
+    let verdict: "clear" | "on_track" | "at_risk" | "behind";
+    if (backlog === 0) verdict = "clear";
+    else if (etcS == null) verdict = "at_risk";
+    else if (etcS > 900) verdict = "behind";
+    else if (etcS > 300) verdict = "at_risk";
+    else verdict = "on_track";
+    return { verdict, backlog, moves_per_hour: Math.round(movesPerHour), etc_s: etcS };
+  }, [tasks.pending.length, kpis?.moves_per_hour]);
 
   const recentEvents = useMemo(
     () => events.slice().sort((a, b) => b.timestamp - a.timestamp).slice(0, 40),
@@ -231,13 +369,8 @@ export default function DashboardView() {
       return n;
     });
 
-  const scrollToAlerts = () => {
-    document.getElementById("alerts-panel")?.scrollIntoView({ behavior: "smooth", block: "start" });
-  };
-
   // Utilization is meaningful even at 0% — hiding the KPI reads as a glitch.
   const utilization = metrics.agvCount > 0 ? Math.round((metrics.active / metrics.agvCount) * 100) : 0;
-  const alertTotal = metrics.critical + metrics.warnings;
 
   return (
     <div className="pb-8 flex flex-col gap-5">
@@ -265,7 +398,7 @@ export default function DashboardView() {
               >
                 <KpiStat
                   label="Active"
-                  value={<><CountUp to={metrics.active} /> <span className="text-[11px] font-mono text-ink-faint">/ {metrics.agvCount}</span></>}
+                  value={<><CountUp to={metrics.active} /> <span className="text-[13px] font-mono text-ink-faint">/ {metrics.agvCount}</span></>}
                   icon={<Truck className="w-3.5 h-3.5" />}
                   tone="accent"
                 />
@@ -275,16 +408,6 @@ export default function DashboardView() {
                   value={<CountUp to={utilization} suffix="%" />}
                   icon={<Activity className="w-3.5 h-3.5" />}
                   tone="blue"
-                />
-                <KpiDivider />
-                <KpiStat
-                  label="Alerts"
-                  value={
-                    <><CountUp to={alertTotal} /> {metrics.critical > 0 && <span className="text-[11px] font-mono text-rose-600">({metrics.critical} crit)</span>}</>
-                  }
-                  icon={<AlertTriangle className="w-3.5 h-3.5" />}
-                  tone={alertTotal > 0 ? "red" : "green"}
-                  onClick={scrollToAlerts}
                 />
                 <button
                   onClick={() => setKpiCollapsed(true)}
@@ -304,7 +427,7 @@ export default function DashboardView() {
                 onClick={() => setKpiCollapsed(false)}
                 title="Show KPI bar"
                 aria-label="Show KPI bar"
-                className="glass-chip flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border border-line bg-white dark:bg-[var(--color-card)] text-[10px] font-mono text-ink-soft hover:text-ink transition-colors"
+                className="glass-chip flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border border-line bg-white dark:bg-[var(--color-card)] text-xs font-mono text-ink-soft hover:text-ink transition-colors"
               >
                 <ChevronDown className="w-3.5 h-3.5 rotate-180" /> KPI
               </motion.button>
@@ -313,28 +436,29 @@ export default function DashboardView() {
         </div>
         )}
 
-        {/* Bottom hero chip: selection state / click hint */}
-        {selectedAgvId ? (
+        {/* Bottom hero chip: selection state */}
+        {selectedAgvId && (
           <div className="absolute bottom-3 left-1/2 -translate-x-1/2">
             <motion.button
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
               onClick={() => selectAgv(null)}
-              className="chip !px-3 !py-1.5 text-[11px] font-medium text-accent-strong"
+              className="chip !px-3 !py-1.5 text-[13px] font-medium text-accent-strong"
             >
-              Clear selection
+              Clear AGV selection
             </motion.button>
           </div>
-        ) : (
-          <div className="absolute bottom-3 left-1/2 -translate-x-1/2 hidden lg:block">
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              transition={{ delay: 0.6 }}
-              className="card !py-1.5 !px-3 text-[10px] font-mono text-ink-faint pointer-events-none"
+        )}
+        {selectedCraneId && (
+          <div className="absolute bottom-16 left-1/2 -translate-x-1/2">
+            <motion.button
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              onClick={() => selectCrane(null)}
+              className="chip !px-3 !py-1.5 text-[13px] font-medium text-accent-strong"
             >
-              Click an AGV · details open in Fleet
-            </motion.div>
+              Clear crane selection
+            </motion.button>
           </div>
         )}
       </section>
@@ -343,80 +467,166 @@ export default function DashboardView() {
       <div className="w-[min(1240px,100%-2rem)] mx-auto">
         {dataReady ? (
         <section className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-12 gap-5">
-        {/* Task Queue */}
-        <Card className="xl:col-span-4 col-span-2">
-          <div className="flex items-start justify-between">
+        {/* Container Flow */}
+        <Card className="xl:col-span-6 col-span-2 md:col-span-4">
+          <div className="flex items-center justify-between">
             <div>
-              <CardLabel>Task Queue</CardLabel>
-              <CardTitle className="mt-1">{tasks.active.length} active · {tasks.pending.length} queued</CardTitle>
+              <CardLabel>Container Workload</CardLabel>
+              <CardTitle className="mt-1 flex items-center gap-2">
+                Import / Export flow
+                {schedule && (
+                  <StatusBadge
+                    label={schedule.verdict.replace("_", " ")}
+                    tone={
+                      schedule.verdict === "clear" || schedule.verdict === "on_track"
+                        ? "green"
+                        : schedule.verdict === "at_risk"
+                        ? "amber"
+                        : schedule.verdict === "behind"
+                        ? "red"
+                        : "blue"
+                    }
+                  />
+                )}
+              </CardTitle>
             </div>
-            <StatusBadge label={tasks.active.length > 0 ? "dispatching" : "clear"} tone="blue" />
+            <button
+              onClick={openPrintSheet}
+              title="Print / save this card as PDF"
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-accent text-white text-xs font-medium hover:brightness-110 transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 shadow-sm shrink-0"
+            >
+              <Printer className="w-3.5 h-3.5" /> Print
+            </button>
           </div>
-          <div className="mt-5">
-            <Bars data={taskBars} height={92} />
-          </div>
-          <div className="mt-3 space-y-1.5">
-            {tasks.active.slice(0, 2).map((t) => (
-              <div key={t.id} className="flex items-center gap-2 text-[10px]">
-                <span className="w-1.5 h-1.5 rounded-full bg-accent shrink-0" />
-                {/* AGV id hugs the route (fixed gap) — ml-auto pushed it to
-                    the card edge where it read as the next row's label. */}
-                <span className="font-mono text-ink-soft truncate flex-1">{t.pickup_node} → {t.dropoff_node}</span>
-                {t.assigned_agv && <span className="font-mono text-ink-faint shrink-0">{t.assigned_agv}</span>}
+          <p className="mt-0.5 text-[11px] font-mono text-ink-faint">Area occupancy · import/export handled · directed lanes</p>
+
+          {/* Area occupancy */}
+          <div className="mt-4 grid grid-cols-4 gap-2">
+            {[
+              { label: "QC", v: containerStats.areas.qc },
+              { label: "Blocks", v: containerStats.areas.block },
+              { label: "Yard", v: containerStats.areas.yard },
+              { label: "Gate", v: containerStats.areas.gate },
+            ].map((a) => (
+              <div key={a.label} className="rounded-lg border border-line bg-slate-50/60 py-2 text-center">
+                <div className="text-lg font-dot text-ink">{a.v}</div>
+                <div className="text-[11px] font-mono text-ink-faint">{a.label}</div>
               </div>
             ))}
-            {tasks.active.length === 0 && (
-              <div className="text-[11px] font-mono text-ink-faint pt-1">No active tasks — fleet standing by</div>
+          </div>
+          <div className="mt-2 grid grid-cols-6 gap-2">
+            {[
+              { label: "Import handled", v: containerStats.flows.importsHandled },
+              { label: "Export handled", v: containerStats.flows.exportsHandled },
+              { label: "Picked up", v: containerStats.flows.picked },
+              { label: "Dropped off", v: containerStats.flows.dropped },
+              { label: "In transit", v: containerStats.areas.inTransit },
+              { label: "Exited", v: containerStats.flows.exited },
+            ].map((s) => (
+              <div key={s.label} className="rounded-lg bg-slate-100/70 py-1.5 text-center">
+                <div className="text-sm font-bold text-ink">{s.v}</div>
+                <div className="text-[8px] font-mono text-ink-faint">{s.label}</div>
+              </div>
+            ))}
+          </div>
+
+          {/* Per-block stock */}
+          <div className="mt-3 grid grid-cols-6 gap-1.5">
+            {(["a","b","c","d","e","f"] as const).map((letter) => {
+              const entry = `${letter}-entry`;
+              const count = containerStats?.nodes?.[entry]?.net ?? inventory[entry] ?? 0;
+              return (
+                <div key={entry} className="rounded-lg border border-line bg-slate-50/60 py-1.5 text-center">
+                  <div className="text-sm font-bold text-ink">{count}</div>
+                  <div className="text-[8px] font-mono text-ink-faint">{letter.toUpperCase()}</div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="mt-3 grid grid-cols-3 gap-2">
+            <RoutePill label="Import QC→Block" value={containerStats.routes.qc_to_block} />
+            <RoutePill label="Export Gate→Block" value={containerStats.routes.gate_to_block} />
+            <RoutePill label="Import Block→Gate" value={containerStats.routes.block_to_gate} />
+            <RoutePill label="Export Block→QC" value={containerStats.routes.block_to_qc} />
+            <RoutePill label="→ Yard" value={containerStats.routes.to_yard} />
+            <RoutePill label="Yard →" value={containerStats.routes.from_yard} />
+          </div>
+        </Card>
+
+        {/* Shift report · Tasks completed */}
+        <Card className="xl:col-span-6 col-span-2 md:col-span-4">
+          <div className="flex items-start justify-between gap-3">
+            <span className="flex w-9 h-9 items-center justify-center rounded-xl bg-accent/15 text-accent-strong shrink-0 mt-0.5">
+              <CheckCircle2 className="w-4 h-4" />
+            </span>
+            <div className="flex items-center gap-2">
+              {/* Sim-time window selector — drives the task card metrics */}
+              <div
+                role="group"
+                aria-label="Report time window"
+                className="flex items-center gap-0.5 bg-slate-50/80 border border-line rounded-xl p-1"
+              >
+                {WINDOWS.map((w) => (
+                  <button
+                    key={w.key}
+                    onClick={() => setWinKey(w.key)}
+                    aria-pressed={winKey === w.key}
+                    title={w.seconds === null ? "Whole run" : `Last ${w.label} of simulation time`}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-mono transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 ${
+                      winKey === w.key ? "bg-accent text-white" : "text-ink-soft hover:text-ink"
+                    }`}
+                  >
+                    {w.label}
+                  </button>
+                ))}
+              </div>
+              <button
+                onClick={openPrintSheet}
+                title="Print / save this report as PDF"
+                className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-accent text-white text-xs font-medium hover:brightness-110 transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 shadow-sm"
+              >
+                <Printer className="w-3.5 h-3.5" /> Print
+              </button>
+            </div>
+          </div>
+          <CardTitle className="mt-3">Tasks completed</CardTitle>
+          <div className="mt-1 text-[11px] font-mono text-ink-faint uppercase tracking-wide">{generatedAt}</div>
+          <div className="mt-3 flex items-center gap-3">
+            <div className="flex-1">
+              <ProgressBar value={taskReport.completionRate} />
+            </div>
+            <span className="font-dot text-base font-bold text-ink">{taskReport.completionRate}%</span>
+          </div>
+          <div className="mt-4 grid grid-cols-2 gap-2 flex-1">
+            <MiniStat label="Completed (run)" value={`${taskReport.completed}`} />
+            <MiniStat label={`Completed · ${win.long}`} value={`${taskReport.completedInWindow}`} />
+            <MiniStat label="Pending / active" value={`${taskReport.pending} / ${taskReport.active}`} />
+            <MiniStat label="Avg duration · window" value={taskReport.avgMinutes !== null ? `${taskReport.avgMinutes.toFixed(1)}m` : "—"} />
+            {kpis && (
+              <>
+                <MiniStat label="Throughput" value={`${kpis.moves_per_hour.toFixed(1)}/hr`} />
+                <MiniStat label="P95 latency" value={fmtDur(kpis.p95_task_latency_s)} />
+              </>
             )}
           </div>
         </Card>
 
-        {/* Battery Status */}
-        <Card className="xl:col-span-4 col-span-2">
-          <CardLabel>Battery Status</CardLabel>
-          <CardTitle className="mt-1">
-            <CountUp to={metrics.avgBattery} decimals={1} suffix="%" /> avg
-          </CardTitle>
-          <div className="mt-5">
-            <Donut value={metrics.avgBattery} size={104} stroke={11} color={batteryColor(metrics.avgBattery)} sub="fleet avg" />
-          </div>
-          <div className="mt-3 grid grid-cols-3 gap-1.5 text-center">
-            <div className="rounded-lg bg-emerald-50 py-1.5">
-              <div className="text-sm font-bold text-emerald-600">{batteryBreakdown.high}</div>
-              <div className="text-[9px] font-mono text-emerald-600/70">High &gt;50</div>
-            </div>
-            <div className="rounded-lg bg-amber-50 py-1.5">
-              <div className="text-sm font-bold text-amber-600">{batteryBreakdown.mid}</div>
-              <div className="text-[9px] font-mono text-amber-600/70">{Math.round(lowBatteryThreshold)}–50</div>
-            </div>
-            <div className="rounded-lg bg-rose-50 py-1.5">
-              <div className="text-sm font-bold text-rose-600">{batteryBreakdown.low}</div>
-              <div className="text-[9px] font-mono text-rose-600/70">Low ≤{Math.round(lowBatteryThreshold)}</div>
-            </div>
-          </div>
-          {metrics.lowBattery > 0 && (
-            <div className="mt-2 text-[10px] font-mono text-rose-600">{metrics.lowBattery} AGV(s) need charging</div>
-          )}
-        </Card>
-
         {/* Charging Stations */}
-        <Card className="xl:col-span-4 col-span-2">
+        <Card className="xl:col-span-6 col-span-2 md:col-span-4">
           <CardLabel>Charging Stations</CardLabel>
-          <CardTitle className="mt-1">{metrics.chargingStations} stations</CardTitle>
-          <div className="mt-5 flex items-center gap-4">
-            <div className="flex-1">
-              {metrics.stationsOccupied}/{metrics.chargingStations} occupied
-              <div className="mt-1.5"><ProgressBar value={(metrics.stationsOccupied / Math.max(metrics.chargingStations, 1)) * 100} /></div>
-            </div>
+          <CardTitle className="mt-1">{metrics.stationsOccupied}/{metrics.chargingStations} occupied</CardTitle>
+          <div className="mt-6">
+            <ProgressBar value={(metrics.stationsOccupied / Math.max(metrics.chargingStations, 1)) * 100} />
           </div>
-          <div className="mt-3 grid grid-cols-3 gap-1.5">
+          <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-1.5">
             {graph.nodes.filter((n) => n.type === "charging").map((s) => {
               const occupied = fleet.some((a) => a.charging_station_destination === s.id);
               return (
                 <div key={s.id} className={`rounded-lg border py-2 text-center ${occupied ? "border-emerald-500/30 bg-emerald-50" : "border-line bg-slate-50/60"}`}>
                   <div className={`mx-auto w-1.5 h-1.5 rounded-full ${occupied ? "bg-emerald-400" : "bg-slate-300"}`} />
-                  <div className="mt-1 text-[9px] font-mono text-ink-soft truncate px-1">{s.id}</div>
-                  <div className={`text-[9px] font-mono ${occupied ? "text-emerald-600" : "text-ink-faint"}`}>{occupied ? "busy" : "free"}</div>
+                  <div className="mt-1 text-[11px] font-mono text-ink-soft truncate px-1">{s.id}</div>
+                  <div className={`text-[11px] font-mono ${occupied ? "text-emerald-600" : "text-ink-faint"}`}>{occupied ? "busy" : "free"}</div>
                 </div>
               );
             })}
@@ -424,19 +634,16 @@ export default function DashboardView() {
         </Card>
 
         {/* Live Activity */}
-        <Card className="xl:col-span-6 col-span-2 scroll-mt-24" hover={false} id="event-stream">
+        <Card className="xl:col-span-6 col-span-2 md:col-span-4 scroll-mt-24" hover={false} id="event-stream">
           <div className="flex items-center justify-between">
-            <div>
-              <CardLabel>Live Activity</CardLabel>
-              <CardTitle className="mt-1">Event Stream</CardTitle>
-            </div>
-            <span className="flex items-center gap-1.5 text-[10px] font-mono text-emerald-600">
+            <CardTitle>Event Stream</CardTitle>
+            <span className="flex items-center gap-1.5 text-xs font-mono text-emerald-600">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" /> live
             </span>
           </div>
           <div className="mt-3 space-y-1.5 max-h-[240px] overflow-y-auto soft-scroll pr-1">
             {groupedRecent.length === 0 && (
-              <div className="text-[11px] font-mono text-ink-faint py-6 text-center">Waiting for events…</div>
+              <div className="text-[13px] font-mono text-ink-faint py-6 text-center">Waiting for events…</div>
             )}
             <AnimatePresence initial={false}>
               {groupedRecent.map((g) => {
@@ -466,19 +673,19 @@ export default function DashboardView() {
                       <span className="mt-0.5">{severityDot(latest.severity)}</span>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
-                          <span className="text-[9px] font-mono text-ink-faint">{formatUtc(latest.timestamp)}</span>
-                          {latest.agv_id && <span className="text-[9px] font-mono text-accent-strong">{latest.agv_id}</span>}
+                          <span className="text-[11px] font-mono text-ink-faint">{formatUtc(latest.timestamp)}</span>
+                          {latest.agv_id && <span className="text-[11px] font-mono text-accent-strong">{latest.agv_id}</span>}
                           {latest.severity !== "info" && (
                             <StatusBadge label={latest.severity} tone={latest.severity === "critical" ? "red" : "amber"} />
                           )}
                           {multi && (
-                            <span className="ml-auto text-[9px] font-mono text-ink-faint">
+                            <span className="ml-auto text-[11px] font-mono text-ink-faint">
                               {g.agvIds.size > 1 ? `${g.agvIds.size} AGVs` : `${g.events.length}×`}
                             </span>
                           )}
                         </div>
-                        <div className="mt-0.5 text-[11px] text-ink leading-snug">{s.title}</div>
-                        {s.sub && <div className="mt-0.5 text-[10px] font-mono text-ink-faint">{s.sub}</div>}
+                        <div className="mt-0.5 text-[13px] text-ink leading-snug">{s.title}</div>
+                        {s.sub && <div className="mt-0.5 text-xs font-mono text-ink-faint">{s.sub}</div>}
                       </div>
                       {multi && (
                         <ChevronDown className={`w-3.5 h-3.5 mt-1 shrink-0 text-ink-faint transition-transform ${open ? "rotate-180" : ""}`} />
@@ -495,7 +702,7 @@ export default function DashboardView() {
                         >
                           <div className="pl-7 pr-3 pb-2 space-y-1 border-t border-line">
                             {g.events.map((e) => (
-                              <div key={e.id} className="flex items-start gap-2 text-[10px] font-mono text-ink-soft pt-1.5">
+                              <div key={e.id} className="flex items-start gap-2 text-xs font-mono text-ink-soft pt-1.5">
                                 <span className="text-ink-faint shrink-0">{formatUtc(e.timestamp)}</span>
                                 {e.agv_id && <span className="text-accent-strong shrink-0">{e.agv_id}</span>}
                                 <span className="leading-snug">{e.message}</span>
@@ -511,59 +718,136 @@ export default function DashboardView() {
             </AnimatePresence>
           </div>
         </Card>
-
-        {/* Alerts */}
-        <Card className="xl:col-span-6 col-span-2 scroll-mt-24" hover={false} id="alerts-panel">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <span className="p-1.5 rounded-lg bg-rose-50 text-rose-600"><AlertTriangle className="w-3.5 h-3.5" /></span>
-              <CardTitle>Alerts</CardTitle>
-            </div>
-            <StatusBadge label={`${alertTotal} open`} tone={alertTotal > 0 ? "red" : "green"} />
-          </div>
-          <div className="mt-3 space-y-1.5 max-h-[240px] overflow-y-auto soft-scroll pr-1">
-            {alertEvents.length === 0 && (
-              <div className="rounded-xl border border-dashed border-line px-3 py-6 text-center text-[11px] font-mono text-ink-faint">
-                No warnings or critical alerts
-              </div>
-            )}
-            {alertEvents.map((ev) => {
-              const target = eventTargetView(ev);
-              const row = (
-                <>
-                  <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-amber-500" />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="text-[9px] font-mono text-ink-faint">{formatUtc(ev.timestamp)}</span>
-                      {ev.agv_id && <span className="text-[9px] font-mono text-accent-strong">{ev.agv_id}</span>}
-                      <span className="ml-auto text-[9px] font-mono text-ink-faint">{timeAgo(ev.timestamp)}</span>
-                    </div>
-                    <div className="mt-0.5 text-[11px] text-ink leading-snug">{ev.message}</div>
-                  </div>
-                </>
-              );
-              return target ? (
-                <button
-                  key={ev.id}
-                  onClick={() => focusEventTarget(ev)}
-                  title={target === "fleet" ? `Go to ${ev.agv_id}` : "Go to Tasks"}
-                  className="w-full text-left flex items-start gap-2.5 rounded-xl border border-line bg-slate-50/50 px-3 py-2 cursor-pointer transition-colors hover:border-accent/40 hover:bg-accent-soft/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
-                >
-                  {row}
-                </button>
-              ) : (
-                <div key={ev.id} className="flex items-start gap-2.5 rounded-xl border border-line bg-slate-50/50 px-3 py-2">
-                  {row}
-                </div>
-              );
-            })}
-          </div>
-        </Card>
         </section>
         ) : (
           <LowerGridSkeleton />
         )}
       </div>
+
+      {/* Print-only sheet — hidden on screen; the @media print rules in
+          index.css hide the app and show only this. */}
+      {printSheet && (
+        <div className="print-sheet">
+          <header className="flex items-end justify-between border-b-[3px] border-[var(--color-navy)] pb-3">
+            <div>
+              <div className="text-xs font-mono uppercase tracking-[0.2em] text-[var(--color-accent)]">
+                HarborFlow · Operations Report
+              </div>
+              <h1 className="mt-1 text-xl font-bold text-[var(--color-ink)]">
+                Operations report · {printSheet.winLong}
+              </h1>
+            </div>
+            <span className="w-8 h-8 rounded-lg bg-[var(--color-navy)] text-white flex items-center justify-center font-bold text-sm">
+              HF
+            </span>
+          </header>
+          <div className="mt-2 text-[13px] font-mono text-neutral-600">
+            {printSheet.scenarioName} · engine {printSheet.engineVersion || "—"} · sim duration{" "}
+            {formatSimClock(printSheet.simDuration)} · generated {printSheet.generatedAt}
+          </div>
+
+          {/* ---- Task fulfillment ---- */}
+          <div className="mt-6 text-xs font-mono uppercase tracking-[0.14em] text-[var(--color-accent)]">
+            Tasks completed
+          </div>
+          <table className="mt-1 w-full border-collapse text-[13px]">
+            <thead>
+              <tr>
+                {["Total", "Pending", "Active", "Completed (run)", "Completed in window", "Completion", "Avg duration"].map((h) => (
+                  <th key={h} className="border border-neutral-300 bg-[var(--color-accent-soft)] text-[var(--color-ink)] px-2 py-1 text-left">{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td className="border border-neutral-300 px-2 py-1 tabular-nums">{printSheet.tasks.total}</td>
+                <td className="border border-neutral-300 px-2 py-1 tabular-nums">{printSheet.tasks.pending}</td>
+                <td className="border border-neutral-300 px-2 py-1 tabular-nums">{printSheet.tasks.active}</td>
+                <td className="border border-neutral-300 px-2 py-1 tabular-nums">{printSheet.tasks.completed}</td>
+                <td className="border border-neutral-300 px-2 py-1 tabular-nums">{printSheet.tasks.completedInWindow}</td>
+                <td className="border border-neutral-300 px-2 py-1 tabular-nums">{printSheet.tasks.completionRate}%</td>
+                <td className="border border-neutral-300 px-2 py-1 tabular-nums">
+                  {printSheet.tasks.avgMinutes !== null ? `${printSheet.tasks.avgMinutes.toFixed(1)}m` : "—"}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+
+          {/* ---- Containers ---- */}
+          <div className="mt-6 text-xs font-mono uppercase tracking-[0.14em] text-[var(--color-accent)]">
+            Containers
+          </div>
+          <table className="mt-1 w-full border-collapse text-[13px]">
+            <thead>
+              <tr>
+                {[
+                  "In port",
+                  "In transit",
+                  "Outbound",
+                  "Picked up",
+                  "Dropped off",
+                  "Entered",
+                  "Exited",
+                  "Imports handled",
+                  "Exports handled",
+                ].map((h) => (
+                  <th key={h} className="border border-neutral-300 bg-[var(--color-accent-soft)] text-[var(--color-ink)] px-2 py-1 text-left">{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td className="border border-neutral-300 px-2 py-1 tabular-nums">{printSheet.containers.totalStock}</td>
+                <td className="border border-neutral-300 px-2 py-1 tabular-nums">{printSheet.containers.inTransit}</td>
+                <td className="border border-neutral-300 px-2 py-1 tabular-nums">{printSheet.containers.outbound}</td>
+                <td className="border border-neutral-300 px-2 py-1 tabular-nums">{printSheet.containers.picked}</td>
+                <td className="border border-neutral-300 px-2 py-1 tabular-nums">{printSheet.containers.dropped}</td>
+                <td className="border border-neutral-300 px-2 py-1 tabular-nums">{printSheet.containers.entered}</td>
+                <td className="border border-neutral-300 px-2 py-1 tabular-nums">{printSheet.containers.exited}</td>
+                <td className="border border-neutral-300 px-2 py-1 tabular-nums">{printSheet.containers.imports}</td>
+                <td className="border border-neutral-300 px-2 py-1 tabular-nums">{printSheet.containers.exports}</td>
+              </tr>
+            </tbody>
+          </table>
+
+          {Object.keys(printSheet.containers.throughput).length > 0 && (
+            <>
+              <div className="mt-6 text-xs font-mono uppercase tracking-[0.14em] text-[var(--color-accent)]">
+                Stock by area / throughput
+              </div>
+              <table className="mt-1 w-full border-collapse text-[13px]">
+                <thead>
+                  <tr>
+                    <th className="border border-neutral-300 bg-[var(--color-accent-soft)] text-[var(--color-ink)] px-2 py-1 text-left">Area</th>
+                    {AREA_LABELS.map((a) => (
+                      <th key={a.key} className="border border-neutral-300 bg-[var(--color-accent-soft)] text-[var(--color-ink)] px-2 py-1 text-left">{a.label}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td className="border border-neutral-300 px-2 py-1">Stock</td>
+                    {AREA_LABELS.map((a) => (
+                      <td key={a.key} className="border border-neutral-300 px-2 py-1 tabular-nums">
+                        {printSheet.containers.stock[a.key] ?? 0}
+                      </td>
+                    ))}
+                  </tr>
+                </tbody>
+              </table>
+              <div className="mt-3 text-xs font-mono uppercase tracking-[0.14em] text-[var(--color-accent)]">
+                Directed moves (from → to: count)
+              </div>
+              <div className="mt-1 text-[13px] font-mono text-neutral-700">
+                {Object.entries(printSheet.containers.throughput)
+                  .sort((a, b) => b[1] - a[1])
+                  .map(([route, count]) => `${route.replace("->", " → ")}: ${count}`)
+                  .join("  ·  ")}
+              </div>
+            </>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -572,8 +856,8 @@ export default function DashboardView() {
 function LowerGridSkeleton() {
   return (
     <section className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-12 gap-5">
-      {[0, 1, 2].map((i) => (
-        <Card key={i} className="xl:col-span-4 col-span-2" hover={false}>
+      {[0, 1].map((i) => (
+        <Card key={i} className="xl:col-span-6 col-span-2" hover={false}>
           <Skeleton className="h-2.5 w-20" />
           <Skeleton className="mt-2 h-5 w-36" />
           <Skeleton className="mt-6 h-[92px] w-full" />
@@ -583,13 +867,13 @@ function LowerGridSkeleton() {
           </div>
         </Card>
       ))}
-      {[0, 1].map((i) => (
-        <Card key={`p${i}`} className="xl:col-span-6 col-span-2" hover={false}>
+      {[0, 1, 2].map((i) => (
+        <Card key={`p${i}`} className="xl:col-span-4 col-span-2" hover={false}>
           <Skeleton className="h-2.5 w-16" />
           <Skeleton className="mt-2 h-5 w-28" />
           <div className="mt-4 space-y-2">
-            {[0, 1, 2, 3, 4].map((j) => (
-              <Skeleton key={j} className="h-11 w-full" />
+            {[0, 1, 2].map((j) => (
+              <Skeleton key={j} className="h-9 w-full" />
             ))}
           </div>
         </Card>
@@ -604,4 +888,13 @@ function severityDot(severity: string) {
     severity === "warning" ? "bg-amber-400" :
     severity === "info" ? "bg-blue-400" : "bg-emerald-400";
   return <span className={`inline-block w-1.5 h-1.5 rounded-full ${cls}`} />;
+}
+
+function RoutePill({ label, value }: { label: string; value: number }) {
+  return (
+    <div className="rounded-lg border border-line bg-slate-50/60 px-2 py-1.5 flex items-center justify-between">
+      <span className="text-xs font-mono text-ink-soft">{label}</span>
+      <span className="text-base font-dot text-ink tabular-nums">{value}</span>
+    </div>
+  );
 }

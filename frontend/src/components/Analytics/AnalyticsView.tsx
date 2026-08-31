@@ -1,7 +1,7 @@
 import { useMemo } from "react";
-import { Activity, BarChart3, Boxes, Clock, Receipt, Truck, Zap } from "lucide-react";
+import { BarChart3, Receipt } from "lucide-react";
 import { useStore } from "../../stores/useStore";
-import { Card, CardLabel, CardTitle, PageHeader, StatusBadge, ProgressBar, Stat, Skeleton, MiniStat } from "../ui/ui";
+import { Card, CardLabel, CardTitle, PageHeader, StatusBadge, ProgressBar, Skeleton, MiniStat } from "../ui/ui";
 import { Donut, AreaChart, Bars } from "../dashboard/charts";
 import { isChargingOrRouting } from "../../helpers/battery";
 import { activeCount, agvsOnly, cranesOnly } from "../../helpers/fleet";
@@ -24,20 +24,26 @@ export default function AnalyticsView() {
     return { enRoute, charging, idle, maintenance, disabled };
   }, [agvFleet]);
 
-  const avgBattery = agvCount ? agvFleet.reduce((s, a) => s + a.battery, 0) / agvCount : 0;
   // Show the real value even at rest — hiding it reads as a glitch.
   const avgSpeed = agvCount ? agvFleet.reduce((s, a) => s + a.speed, 0) / agvCount : 0;
 
+  // Planned-traversal load per corridor. Each congested edge contributes its
+  // AGV share (not just its presence), bucketed by the corridor it serves:
+  // quay ramps count as quay, while block/gate/yard/charge stubs inherit the
+  // spine road they plug into. Stored n1/n2 order must not decide the bucket.
   const laneLoad = useMemo(() => {
+    const zoneOf = new Map(graph.nodes.map((n) => [n.id, n.zone]));
     const buckets = { main: 0, secondary: 0, quay: 0 };
     for (const e of graph.edges) {
-      if (e.congestion > 0) {
-        const n1 = graph.nodes.find((n) => n.id === e.n1);
-        const zone = n1?.zone || "";
-        if (zone === "main_road") buckets.main += 1;
-        else if (zone === "secondary_road") buckets.secondary += 1;
-        else buckets.quay += 1;
-      }
+      if (e.congestion <= 0) continue;
+      const z1 = zoneOf.get(e.n1) ?? "";
+      const z2 = zoneOf.get(e.n2) ?? "";
+      const corridor: keyof typeof buckets | null =
+        z1 === "quay" || z2 === "quay" ? "quay"
+        : z1 === "main_road" || z2 === "main_road" ? "main"
+        : z1 === "secondary_road" || z2 === "secondary_road" ? "secondary"
+        : null;
+      if (corridor) buckets[corridor] += e.congestion;
     }
     return buckets;
   }, [graph]);
@@ -71,34 +77,16 @@ export default function AnalyticsView() {
     return { values, span: n * step };
   }, [tasks, simTime]);
 
-  const taskHealth = useMemo(() => {
-    const total = tasks.completed.length + tasks.active.length + tasks.pending.length;
-    if (!total) return 0;
-    return Math.round((tasks.completed.length / total) * 100);
-  }, [tasks]);
-
   return (
     <div className="w-[min(1240px,100%-2rem)] mx-auto pb-8">
       <PageHeader
-        title="Analytics"
         right={
-          <div className="flex items-center gap-2">
-            <StatusBadge label={`${agvCount} AGVs · ${craneCount} cranes`} tone="blue" />
-            <StatusBadge label="live · full run" tone="neutral" />
-          </div>
+          <StatusBadge label={`${agvCount} AGVs · ${craneCount} cranes · avg ${avgSpeed.toFixed(1)} m/s`} tone="blue" />
         }
       />
 
       {ready ? (
       <>
-      {/* KPI row */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
-        <Stat label="Avg Speed" value={<>{avgSpeed.toFixed(1)} <span className="text-xs font-mono text-ink-faint">m/s</span></>} tone="accent" icon={<Truck className="w-4 h-4" />} />
-        <Stat label="Avg Battery" value={`${avgBattery.toFixed(0)}%`} tone="green" icon={<Zap className="w-4 h-4" />} />
-        <Stat label="Active Routes" value={statusSplit.enRoute} tone="blue" icon={<Activity className="w-4 h-4" />} />
-        <Stat label="Completion progress" value={`${taskHealth}%`} tone="amber" icon={<Clock className="w-4 h-4" />} />
-      </div>
-
       {/* Charts grid */}
       <div className="grid grid-cols-2 xl:grid-cols-12 gap-4">
         <Card className="xl:col-span-3 col-span-2">
@@ -110,17 +98,17 @@ export default function AnalyticsView() {
           <div className="mt-3 grid grid-cols-2 gap-1.5">
             {[
               { l: "En Route", v: statusSplit.enRoute, c: "var(--color-accent)" },
-              { l: "Charging", v: statusSplit.charging, c: "#34d399" },
-              { l: "Idle", v: statusSplit.idle, c: "#94a3b8" },
-              { l: "Maint.", v: statusSplit.maintenance, c: "#f43f5e" },
-              { l: "Disabled", v: statusSplit.disabled, c: "#334155" },
+              { l: "Charging", v: statusSplit.charging, c: "var(--agv-charging)" },
+              { l: "Idle", v: statusSplit.idle, c: "var(--agv-idle)" },
+              { l: "Maint.", v: statusSplit.maintenance, c: "var(--agv-maintenance)" },
+              { l: "Disabled", v: statusSplit.disabled, c: "var(--agv-disabled)" },
             ].map((b) => (
               // Contained pill per row — the old bare flex row pushed the
               // number to the far edge, where it read as the next row's label.
               <div key={b.l} className="flex items-center gap-1.5 rounded-lg border border-line/60 bg-slate-500/10 px-2 py-1">
                 <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: b.c }} />
-                <span className="text-[10px] font-mono text-ink-soft truncate">{b.l}</span>
-                <span className="ml-auto font-mono text-[11px] font-bold text-ink tabular-nums">{b.v}</span>
+                <span className="text-xs font-mono text-ink-soft truncate">{b.l}</span>
+                <span className="ml-auto font-dot text-[13px] font-bold text-ink tabular-nums">{b.v}</span>
               </div>
             ))}
           </div>
@@ -141,7 +129,6 @@ export default function AnalyticsView() {
               height={104}
             />
           </div>
-          <div className="mt-3 text-[10px] font-mono text-ink-faint">Vehicles per battery bucket</div>
         </Card>
 
         <Card className="xl:col-span-3 col-span-2">
@@ -149,22 +136,22 @@ export default function AnalyticsView() {
           <CardTitle className="mt-1">By Corridor</CardTitle>
           <div className="mt-4 space-y-3">
             <div>
-              <div className="flex justify-between text-[10px] font-mono"><span className="text-ink-soft">Main road</span><span className="text-ink">{laneLoad.main}</span></div>
+              <div className="flex justify-between text-xs font-mono"><span className="text-ink-soft">Main road</span><span className="text-ink">{laneLoad.main}</span></div>
               <ProgressBar value={(laneLoad.main / laneMax) * 100} className="mt-1" barClassName="bg-amber-400" />
             </div>
             <div>
-              <div className="flex justify-between text-[10px] font-mono"><span className="text-ink-soft">Secondary road</span><span className="text-ink">{laneLoad.secondary}</span></div>
+              <div className="flex justify-between text-xs font-mono"><span className="text-ink-soft">Secondary road</span><span className="text-ink">{laneLoad.secondary}</span></div>
               <ProgressBar value={(laneLoad.secondary / laneMax) * 100} className="mt-1" barClassName="bg-accent" />
             </div>
             <div>
-              <div className="flex justify-between text-[10px] font-mono"><span className="text-ink-soft">Quay</span><span className="text-ink">{laneLoad.quay}</span></div>
+              <div className="flex justify-between text-xs font-mono"><span className="text-ink-soft">Quay</span><span className="text-ink">{laneLoad.quay}</span></div>
               <ProgressBar value={(laneLoad.quay / laneMax) * 100} className="mt-1" barClassName="bg-emerald-500" />
             </div>
           </div>
         </Card>
 
-        {/* Operating economics — moved here from Reports: cost data belongs
-            beside utilization, not next to CSV downloads. */}
+        {/* Operating economics — cost data belongs beside utilization, not
+            next to CSV downloads. */}
         <Card className="xl:col-span-3 col-span-2" hover={false}>
           <div className="flex items-center gap-2 mb-4">
             <span className="flex w-8 h-8 items-center justify-center rounded-lg bg-accent-soft text-accent-strong">
@@ -180,54 +167,26 @@ export default function AnalyticsView() {
             <MiniStat label="Energy cost" value={kpis ? `$${kpis.energy_cost.toFixed(2)}` : "—"} />
             <MiniStat label="Cost / move" value={kpis ? `$${kpis.cost_per_move.toFixed(3)}` : "—"} />
           </div>
-          <p className="mt-2.5 text-[10px] font-mono text-ink-faint leading-relaxed">
-            Cumulative since scenario start · rates configurable in Simulation.
+          <p className="mt-2.5 text-xs font-mono text-ink-faint leading-relaxed">
+            Cumulative since scenario start.
           </p>
         </Card>
 
-        <Card className="xl:col-span-6 col-span-2">
+        <Card className="xl:col-span-12 col-span-2">
           <div className="flex items-center justify-between">
             <div>
               <CardLabel>Throughput</CardLabel>
-              <CardTitle className="mt-1">Task completions · full run</CardTitle>
+              <CardTitle className="mt-1">Task completions</CardTitle>
             </div>
             <BarChart3 className="w-4 h-4 text-ink-faint" />
           </div>
           <div className="mt-3">
             <AreaChart data={throughput.values} height={110} />
           </div>
-          <div className="mt-2 flex justify-between text-[9px] font-mono text-ink-faint">
+          <div className="mt-2 flex justify-between text-[11px] font-mono text-ink-faint">
             <span>start</span>
             <span>{fmtAxis(throughput.span / 2)}</span>
             <span>now</span>
-          </div>
-        </Card>
-
-        <Card className="xl:col-span-6 col-span-2">
-          <div className="flex items-center justify-between">
-            <div>
-              <CardLabel>Utilization</CardLabel>
-              <CardTitle className="mt-1">Fleet Load</CardTitle>
-            </div>
-            <Boxes className="w-4 h-4 text-ink-faint" />
-          </div>
-          <div className="mt-3 flex items-center gap-6">
-            <Donut value={statusSplit.enRoute ? (statusSplit.enRoute / agvCount) * 100 : 0} size={108} stroke={11} sub="moving" />
-            <div className="flex-1 space-y-2.5">
-              {[
-                { l: "Busy", v: statusSplit.enRoute, m: agvCount },
-                { l: "Charging", v: statusSplit.charging, m: agvCount },
-                { l: "Available", v: statusSplit.idle + statusSplit.maintenance, m: agvCount },
-              ].map((r) => (
-                <div key={r.l}>
-                  <div className="flex justify-between text-[10px] font-mono mb-1">
-                    <span className="text-ink-soft">{r.l}</span>
-                    <span className="text-ink">{r.v}</span>
-                  </div>
-                  <ProgressBar value={(r.v / Math.max(r.m, 1)) * 100} className="!h-1.5" />
-                </div>
-              ))}
-            </div>
           </div>
         </Card>
       </div>
@@ -252,17 +211,11 @@ function fmtAxis(seconds: number): string {
 /* Layout-mirroring placeholder for the pre-first-push state. */function SectionSkeleton() {
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        {[0, 1, 2, 3].map((i) => (
-          <Skeleton key={i} className="h-[62px]" />
-        ))}
-      </div>
       <div className="grid grid-cols-2 xl:grid-cols-12 gap-4">
         {[0, 1, 2, 3].map((i) => (
           <Skeleton key={`s${i}`} className="col-span-2 xl:col-span-3 h-44" />
         ))}
-        <Skeleton className="col-span-2 xl:col-span-6 h-56" />
-        <Skeleton className="col-span-2 xl:col-span-6 h-56" />
+        <Skeleton className="col-span-2 xl:col-span-12 h-56" />
       </div>
     </div>
   );

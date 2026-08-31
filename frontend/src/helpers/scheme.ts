@@ -3,17 +3,19 @@
  * index.css. "classic" is the default (no attribute); "deep-harbor" swaps the
  * tokens and "production" swaps the surface treatment via [data-scheme].
  */
-export type ColorScheme = "classic" | "deep-harbor" | "dry-dock" | "production";
+export type ColorScheme = "classic" | "deep-harbor" | "dry-dock" | "production" | "logistics" | "macos";
 
 const LS_KEY = "harborflow.scheme";
 const ATTR = "data-scheme";
 export const SCHEME_EVENT = "harborflow:scheme-change";
 
-const NON_DEFAULT: readonly ColorScheme[] = ["deep-harbor", "dry-dock", "production"];
+const NON_DEFAULT: readonly ColorScheme[] = ["deep-harbor", "dry-dock", "production", "logistics", "macos"];
+
+export const DEFAULT_SCHEME: ColorScheme = "macos";
 
 export function getColorScheme(): ColorScheme {
   const stored = typeof localStorage !== "undefined" ? localStorage.getItem(LS_KEY) : null;
-  return NON_DEFAULT.includes(stored as ColorScheme) ? (stored as ColorScheme) : "classic";
+  return NON_DEFAULT.includes(stored as ColorScheme) ? (stored as ColorScheme) : DEFAULT_SCHEME;
 }
 
 function applyToDom(scheme: ColorScheme) {

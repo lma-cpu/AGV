@@ -65,11 +65,11 @@ def parse_plan_intent(message: str) -> Optional[dict]:
     # Fleet size: "add 3 more AGVs" / "simulate adding 4 vehicles" (delta) or "use 8 AGVs" (absolute)
     m = re.search(r"(?:add|adding|adds|additional|more)\s+(\d+)\s*(?:more\s+)?(?:agv|agvs|vehicles|trucks)", text)
     if m:
-        overrides["fleet_size_delta"] = max(0, min(int(m.group(1)), 39))
+        overrides["fleet_size_delta"] = max(0, min(int(m.group(1)), 99))
     else:
         m = re.search(r"(?:^|with|use|run|simulate)\D{0,12}(\d+)\s*(?:agv|agvs|vehicles|trucks)\b", text)
         if m:
-            overrides["fleet_size"] = max(1, min(int(m.group(1)), 40))
+            overrides["fleet_size"] = max(1, min(int(m.group(1)), 100))
         elif re.search(r"(?:add|adding|adds|additional|more)\s+(?:more\s+)?(?:agv|agvs|vehicles|trucks)", text):
             return {"kind": "sweep", "param": "fleet_size", "values": []}
 
@@ -231,8 +231,8 @@ _TOOL_DEFS = [
                         "type": "object",
                         "description": "Absolute values applied on top of the live baseline.",
                         "properties": {
-                            "fleet_size": {"type": "integer", "minimum": 1, "maximum": 40},
-                            "crane_count": {"type": "integer", "minimum": 0, "maximum": 8},
+                            "fleet_size": {"type": "integer", "minimum": 1, "maximum": 100},
+                            "crane_count": {"type": "integer", "minimum": 0, "maximum": 50},
                             "battery_threshold": {"type": "number", "minimum": 0, "maximum": 100},
                             "charge_rate": {"type": "number", "minimum": 0.1, "maximum": 50},
                             "battery_drain_rate": {"type": "number", "minimum": 0.01, "maximum": 5},
@@ -336,6 +336,13 @@ def _extract_tool_calls(body: dict) -> list[tuple[str, str]]:
     return calls
 
 
+def _env_key(name: str) -> str:
+    """Env value for a provider key, treating unfilled ".env" placeholders
+    ("REPLACE_WITH_YOUR_…") as unset so provider stubs can coexist safely."""
+    value = (os.environ.get(name) or "").strip()
+    return "" if value.upper().startswith("REPLACE_WITH") else value
+
+
 class AIAssistant:
     def __init__(
         self,
@@ -343,28 +350,32 @@ class AIAssistant:
         model: str = "",
     ) -> None:
         # Provider is any OpenAI-compatible endpoint, configured via env:
-        #   AI_API_KEY / OPENAI_API_KEY / GROQ_API_KEY / OPENROUTER_API_KEY  (first one wins)
+        #   AI_API_KEY / GROQ_API_KEY / GEMINI_API_KEY / OPENROUTER_API_KEY /
+        #   OPENAI_API_KEY  (first real one wins; free tiers outrank OpenAI)
         #   AI_BASE_URL  (optional; defaults to the provider's well-known endpoint)
         #   AI_MODEL     (optional; defaults to a sensible model for the endpoint)
-        has_generic = bool(os.environ.get("AI_API_KEY"))
-        has_openai = bool(os.environ.get("OPENAI_API_KEY"))
-        has_groq = bool(os.environ.get("GROQ_API_KEY"))
-        has_openrouter = bool(os.environ.get("OPENROUTER_API_KEY"))
+        has_generic = bool(_env_key("AI_API_KEY"))
+        has_groq = bool(_env_key("GROQ_API_KEY"))
+        has_gemini = bool(_env_key("GEMINI_API_KEY"))
+        has_openrouter = bool(_env_key("OPENROUTER_API_KEY"))
+        has_openai = bool(_env_key("OPENAI_API_KEY"))
 
         self.api_key = (
-            os.environ.get("AI_API_KEY")
-            or os.environ.get("OPENAI_API_KEY")
-            or os.environ.get("GROQ_API_KEY")
-            or os.environ.get("OPENROUTER_API_KEY")
-            or ""
-        ).strip()
+            _env_key("AI_API_KEY")
+            or _env_key("GROQ_API_KEY")
+            or _env_key("GEMINI_API_KEY")
+            or _env_key("OPENROUTER_API_KEY")
+            or _env_key("OPENAI_API_KEY")
+        )
 
         self.base_url = (base_url or os.environ.get("AI_BASE_URL") or "").rstrip("/")
         if not self.base_url:
             # No explicit endpoint: infer one to match the key actually in use.
-            if has_groq and not (has_generic or has_openai):
+            if has_groq and not has_generic:
                 self.base_url = "https://api.groq.com/openai/v1"
-            elif has_openrouter and not (has_generic or has_openai or has_groq):
+            elif has_gemini and not (has_generic or has_groq):
+                self.base_url = "https://generativelanguage.googleapis.com/v1beta/openai"
+            elif has_openrouter and not (has_generic or has_groq or has_gemini):
                 self.base_url = "https://openrouter.ai/api/v1"
             else:
                 self.base_url = "https://api.openai.com/v1"
@@ -375,8 +386,10 @@ class AIAssistant:
             or (
                 "deepseek/deepseek-chat"
                 if "openrouter" in self.base_url
-                else "llama-3.3-70b-versatile"
+                else "openai/gpt-oss-120b"
                 if "groq.com" in self.base_url
+                else "gemini-2.5-flash"
+                if "generativelanguage" in self.base_url
                 else "gpt-4o-mini"
             )
         )
@@ -399,6 +412,8 @@ class AIAssistant:
             return "OpenRouter"
         if "groq.com" in host:
             return "Groq"
+        if "googleapis" in host:
+            return "Gemini"
         if host == "api.openai.com" or host.startswith("api.openai.com:"):
             return "OpenAI"
         if host.startswith(("localhost", "127.", "0.0.0.0", "192.168.", "10.")):
@@ -407,7 +422,7 @@ class AIAssistant:
 
     def _provider_configured(self) -> bool:
         """True when an LLM round-trip is likely to succeed. Hosted cloud
-        providers (OpenAI/Groq/OpenRouter) require an API key; any other
+        providers (OpenAI/Groq/Gemini/OpenRouter) require an API key; any other
         endpoint is assumed to be a local OpenAI-compatible server that needs
         no key."""
         if not self.base_url:
@@ -416,6 +431,7 @@ class AIAssistant:
         hosted = (
             "openrouter" in host
             or "groq.com" in host
+            or "googleapis" in host
             or "api.openai.com" in host
         )
         if hosted:

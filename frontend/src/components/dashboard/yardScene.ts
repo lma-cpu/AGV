@@ -8,7 +8,7 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { BLOCK_AREAS, toWorld } from "../../helpers/yard";
-import type { GraphNode, TasksData } from "../../types";
+import type { GraphNode, TasksData, ContainerState } from "../../types";
 import type { AgvMotionState } from "../../hooks/useFleetState";
 
 /* ------------------------------------------------------------------ */
@@ -25,6 +25,16 @@ const BLOCK_RACKS = [
 ];
 
 const CRANE_XS = [200, 500, 800];
+
+/* World positions for block entry nodes (where container count labels sit). */
+const BLOCK_ENTRY_POSITIONS: Record<string, { x: number; z: number }> = {
+  "a-entry": { x: 140, z: 175 },
+  "b-entry": { x: 390, z: 175 },
+  "c-entry": { x: 640, z: 175 },
+  "d-entry": { x: 140, z: 415 },
+  "e-entry": { x: 390, z: 415 },
+  "f-entry": { x: 640, z: 415 },
+};
 
 /* Container yard stack footprint (inside the yard facility platform at
  * x 400..510, z 492..534 — 2 columns × 2 rows, 2 high). */
@@ -173,25 +183,7 @@ function makeAsphaltTexture(): THREE.CanvasTexture {
   return asphaltTexture;
 }
 
-/* Painted ship-name lettering (white on transparent, applied to the hull side). */
-let shipNameTexture: THREE.CanvasTexture | null = null;
-function makeShipNameTexture(): THREE.CanvasTexture {
-  if (shipNameTexture) return shipNameTexture;
-  const c = document.createElement("canvas");
-  c.width = 1024;
-  c.height = 96;
-  const ctx = c.getContext("2d")!;
-  ctx.clearRect(0, 0, 1024, 96);
-  ctx.font = "700 64px 'IBM Plex Mono', ui-monospace, monospace";
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillStyle = "#ffffff";
-  ctx.fillText("AURORA PACIFIC", 512, 48);
-  shipNameTexture = new THREE.CanvasTexture(c);
-  shipNameTexture.colorSpace = THREE.SRGBColorSpace;
-  shipNameTexture.anisotropy = 8;
-  return shipNameTexture;
-}
+/* Painted ship-name lettering was removed — bare hull looks cleaner. */
 
 /* Soft white-foam texture (bright centre fading to transparent) for vessel
  * wakes and hull waterlines. */
@@ -338,8 +330,6 @@ const CRANE_CABLE_GEO = new THREE.BoxGeometry(0.6, 0.6, 1);
 const BROADCAST_MS = 100;
 /* Where a towed/disabled AGV is drawn relative to its rescue crane (world units). */
 const TOW_OFFSET = 26;
-/* Distance under which a crane parked at a disabled AGV counts as "with it". */
-const CRANE_PROX = 22;
 
 const DEFAULT_TARGET = new THREE.Vector3(500, 0, 280);
 const DEFAULT_DISTANCE = 1150;
@@ -759,6 +749,16 @@ interface TourAnim extends ResetAnim {
   stop: number;
 }
 
+interface ArcAnim {
+  mesh: THREE.Mesh;
+  from: THREE.Vector3;
+  to: THREE.Vector3;
+  t0: number;
+  dur: number;
+  peakHeight: number;
+  onComplete?: () => void;
+}
+
 export interface YardSceneOptions {
   nodes: GraphNode[];
   onSelectAgv: (id: string) => void;
@@ -807,7 +807,6 @@ export class YardScene {
   private streetLampMat: THREE.MeshStandardMaterial | null = null;
   private gatehouseWinMat: THREE.MeshStandardMaterial | null = null;
   private tugNavMat: THREE.MeshStandardMaterial | null = null;
-  private shipNameMats: THREE.MeshStandardMaterial[] = [];
   private quayDeckStacks: { count: number; meshes: THREE.Mesh[]; baseX: number; baseY: number; baseZ: number }[] = [];
   private quayShoreStacks: { count: number; meshes: THREE.Mesh[]; baseX: number; baseY: number; baseZ: number }[] = [];
   private ship: THREE.Group | null = null;
@@ -828,6 +827,9 @@ export class YardScene {
   private stackPool: THREE.Mesh[] = [];
   private stackPoolMats: THREE.MeshStandardMaterial[] = [];
 
+  /* Arc transfer animations (pickup / dropoff). */
+  private arcAnims: ArcAnim[] = [];
+
   /* Pickup / dropoff markers for the selected AGV's task. */
   private taskMarkers: THREE.Group | null = null;
   private taskMarkerMats: THREE.MeshStandardMaterial[] = [];
@@ -847,6 +849,13 @@ export class YardScene {
   private routesVisible = true;
   private trailsVisible = true;
   private followId: string | null = null;
+
+  /* Per-area/block/quay container pick/drop counters shown in the 3D port. */
+  private areaCounters: {
+    sprite: THREE.Sprite;
+    kind: "block" | "quay" | "yard" | "gate";
+    id: string;
+  }[] = [];
 
   /* Ambient FX. */
   private chargers = new Map<string, ChargerFx>();
@@ -1042,7 +1051,6 @@ export class YardScene {
       this.gatehouseWinMat.emissiveIntensity = dark ? 1.2 : 0;
     }
     if (this.tugNavMat) this.tugNavMat.emissiveIntensity = dark ? 1.4 : 0.03;
-    for (const mat of this.shipNameMats) mat.emissiveIntensity = dark ? 0.35 : 0.1;
     if (this.scanRing) {
       this.scanRing.mat.blending = dark ? THREE.AdditiveBlending : THREE.NormalBlending;
       this.scanRing.mat.needsUpdate = true;
@@ -1112,8 +1120,10 @@ export class YardScene {
       } else {
         const p = toWorld(state.agv.x, state.agv.y);
         const pos = new THREE.Vector3(p.x, 0, p.z);
-        const crane = cranes.get(state.agv.towing)
-          ?? this.nearestCraneWithin(pos, cranes);
+        // Only the AGV the backed explicitly marks as towed (agv.towing) rides
+        // with a crane. No proximity heuristic — a crane passing near a queued
+        // AGV must NOT drag it along.
+        const crane = cranes.get(state.agv.towing);
         if (crane) {
           const back = new THREE.Vector3().copy(crane.dir)
             .multiplyScalar(-TOW_OFFSET)
@@ -1240,20 +1250,6 @@ export class YardScene {
       return Math.atan2(dir.x, dir.z);
     }
     return null;
-  }
-
-  /** Nearest crane parked close enough to be considered "working" a vehicle. */
-  private nearestCraneWithin(pos: THREE.Vector3, cranes: Map<string, { world: THREE.Vector3; dir: THREE.Vector3 }>): { world: THREE.Vector3; dir: THREE.Vector3 } | null {
-    let best: { world: THREE.Vector3; dir: THREE.Vector3 } | null = null;
-    let bestDist = CRANE_PROX;
-    for (const info of cranes.values()) {
-      const dist = Math.hypot(info.world.x - pos.x, info.world.z - pos.z);
-      if (dist < bestDist) {
-        bestDist = dist;
-        best = info;
-      }
-    }
-    return best;
   }
 
   setSelection(id: string | null): void {
@@ -1830,12 +1826,8 @@ export class YardScene {
     instanced.receiveShadow = true;
     this.scene.add(instanced);
 
-    for (const b of BLOCK_AREAS) {
-      const label = this.makeLabel(b.label, { scale: 0.055 });
-      label.position.set(b.x + b.w / 2, 36, b.y + b.h / 2);
-      this.scene.add(label);
-      this.fadeLabels.push(label);
-    }
+    /* Per-block counters (incl. the "Block A..F" name) are built in
+     * buildAreaCounters() so the readout is one prominent, accurate label. */
   }
 
   private buildCranes(): void {
@@ -2036,22 +2028,6 @@ export class YardScene {
     funnelCap.position.set(-355, 12 + 40, 0);
     ship.add(funnelCap);
 
-    /* Painted name on both hull sides, near the bow. */
-    const nameMat = new THREE.MeshStandardMaterial({
-      map: makeShipNameTexture(),
-      transparent: true,
-      emissive: 0xffffff,
-      emissiveIntensity: 0.35,
-      roughness: 0.5,
-    });
-    this.shipNameMats.push(nameMat);
-    for (const nz of [15.05, -15.05]) {
-      const namePlate = new THREE.Mesh(new THREE.PlaneGeometry(220, 26), nameMat);
-      namePlate.position.set(300, 5.5, nz);
-      namePlate.rotation.y = nz > 0 ? 0 : Math.PI;
-      ship.add(namePlate);
-    }
-
     this.scene.add(ship);
     this.ship = ship;
   }
@@ -2153,10 +2129,83 @@ export class YardScene {
     this.scene.add(yardLabel);
     this.fadeLabels.push(yardLabel);
 
+    this.buildAreaCounters();
+
     this.addChargeStation("Charge-1", 800);
     this.addChargeStation("Charge-2", 880);
     this.addChargeStation("Charge-3", 960);
     this.addChargeStation("Charge-4", 150);
+  }
+
+  private buildAreaCounters(): void {
+    const blockScale = 0.08;
+    const otherScale = 0.072;
+    // Per-block counters float above each storage block and include the block
+    // name, current stock, and cumulative pick/drop traffic.
+    for (const b of BLOCK_AREAS) {
+      const letter = b.label.replace("Block ", "").trim(); // "A".."F"
+      const sprite = this.makeLabel(`Block ${letter}  S0  P0 D0`, { scale: blockScale });
+      sprite.position.set(b.x + b.w / 2, 50, b.y + b.h / 2);
+      this.scene.add(sprite);
+      this.fadeLabels.push(sprite);
+      this.areaCounters.push({ sprite, kind: "block", id: letter });
+    }
+    // Per-quay counters above each quay crane.
+    for (let i = 0; i < CRANE_XS.length; i++) {
+      const sprite = this.makeLabel(`QC-${i + 1}  P0 D0`, { scale: otherScale });
+      sprite.position.set(CRANE_XS[i], 95, 40);
+      this.scene.add(sprite);
+      this.fadeLabels.push(sprite);
+      this.areaCounters.push({ sprite, kind: "quay", id: `QC-${i + 1}` });
+    }
+    // Yard and gate counters.
+    const mk = (kind: "yard" | "gate", text: string, x: number, y: number, z: number) => {
+      const sprite = this.makeLabel(text, { scale: otherScale });
+      sprite.position.set(x, y, z);
+      this.scene.add(sprite);
+      this.fadeLabels.push(sprite);
+      this.areaCounters.push({ sprite, kind, id: kind });
+    };
+    mk("yard", "Yard  S0  P0 D0", 455, 46, 513);
+    mk("gate", "Gate  S0  P0 D0", 50, 58, 520);
+  }
+
+  setContainerWorkload(cs: ContainerState | null): void {
+    const stock = cs?.stock ?? {};
+    const areas = cs?.areas ?? {};
+    const nodePicks = cs?.node_pickups ?? {};
+    const nodeDrops = cs?.node_dropoffs ?? {};
+    const blockScale = 0.08;
+    const otherScale = 0.072;
+    for (const c of this.areaCounters) {
+      let text: string;
+      let scale: number;
+      if (c.kind === "block") {
+        const p = nodePicks[c.id] ?? 0;
+        const d = nodeDrops[c.id] ?? 0;
+        const s = stock[`${c.id.toLowerCase()}-entry`] ?? (c.id in areas ? areas[c.id] : 0);
+        text = `Block ${c.id}  S${s}  P${p} D${d}`;
+        scale = blockScale;
+      } else if (c.kind === "quay") {
+        const p = nodePicks[c.id] ?? 0;
+        const d = nodeDrops[c.id] ?? 0;
+        text = `${c.id}  P${p} D${d}`;
+        scale = otherScale;
+      } else if (c.kind === "yard") {
+        const p = nodePicks["yard"] ?? 0;
+        const d = nodeDrops["yard"] ?? 0;
+        text = `Yard  S${areas["yard"] ?? 0}  P${p} D${d}`;
+        scale = otherScale;
+      } else {
+        const p = nodePicks["gate"] ?? 0;
+        const d = nodeDrops["gate"] ?? 0;
+        text = `Gate  S${areas["gate"] ?? 0}  P${p} D${d}`;
+        scale = otherScale;
+      }
+      const fresh = this.makeLabel(text, { scale });
+      if (c.sprite.material) (c.sprite.material as THREE.Material).dispose();
+      c.sprite.material = fresh.material;
+    }
   }
 
   private addChargeStation(id: string, cx: number): void {
@@ -2630,6 +2679,11 @@ export class YardScene {
     ring.mesh.scale.set(1, 1, 1);
     ring.mesh.visible = true;
     ring.mat.opacity = 0.45;
+  }
+
+  /** Ground pulse at a node position (container drop-off confirmation). */
+  private triggerGroundPulse(pos: THREE.Vector3, _containerDrop?: boolean): void {
+    this.triggerPulse(pos);
   }
 
   private ensureTrail(node: AgvNode): void {
@@ -3663,6 +3717,9 @@ export class YardScene {
       );
     }
 
+    /* Arc transfer animations (container pickup / dropoff). */
+    this.updateArcs();
+
     this.controls.update();
     if (this.bloomEnabled && this.composer) {
       this.renderGlowLayer();
@@ -3854,6 +3911,45 @@ export class YardScene {
     this.releaseStackMesh(stack.pop()!);
   }
 
+  /* -------------------------------------------------------------- */
+  /* Arc transfer animations                                         */
+  /* -------------------------------------------------------------- */
+
+  private triggerArc(
+    fromPos: THREE.Vector3,
+    toPos: THREE.Vector3,
+    peakHeight: number,
+    dur: number,
+    onComplete?: () => void,
+  ): void {
+    const mesh = this.stackMeshFromPool();
+    const mid = new THREE.Vector3().lerpVectors(fromPos, toPos, 0.5);
+    mid.y = peakHeight;
+    mesh.position.copy(fromPos);
+    mesh.visible = true;
+    this.arcAnims.push({ mesh, from: fromPos.clone(), to: toPos.clone(), t0: this.now, dur, peakHeight, onComplete });
+  }
+
+  private updateArcs(): void {
+    for (let i = this.arcAnims.length - 1; i >= 0; i--) {
+      const a = this.arcAnims[i];
+      const t = clamp((this.now - a.t0) / a.dur, 0, 1);
+      const e = easeInOutCubic(t);
+      const x = THREE.MathUtils.lerp(a.from.x, a.to.x, e);
+      const z = THREE.MathUtils.lerp(a.from.z, a.to.z, e);
+      const baseY = THREE.MathUtils.lerp(a.from.y, a.to.y, e);
+      const arcY = a.peakHeight * Math.sin(e * Math.PI);
+      a.mesh.position.set(x, baseY + arcY, z);
+      a.mesh.rotation.y += 0.04;
+      if (t >= 1) {
+        a.mesh.visible = false;
+        this.releaseStackMesh(a.mesh);
+        a.onComplete?.();
+        this.arcAnims.splice(i, 1);
+      }
+    }
+  }
+
   /** Ingest the latest task list; index by task id for load derivation + markers. */
   setTasks(tasks: TasksData): void {
     this.tasksById.clear();
@@ -3987,12 +4083,37 @@ export class YardScene {
     }
     const prev = node.loaded;
     this.setAgvLoaded(node, loaded);
+    const agvWorld = node.group.position.clone();
+    agvWorld.y = 0;
     if (loaded && !prev) {
       node.loadT0 = performance.now();
-      if (task) this.popLaneStack(task.pickup);
+      if (task) {
+        this.popLaneStack(task.pickup);
+        const pickupNode = this.nodeMap.get(task.pickup);
+        if (pickupNode) {
+          const pp = toWorld(pickupNode.x, pickupNode.y);
+          const from = new THREE.Vector3(pp.x, 10, pp.z);
+          const to = new THREE.Vector3(agvWorld.x, 10, agvWorld.z);
+          this.triggerArc(from, to, 20, 0.6);
+        }
+      }
     } else if (!loaded && prev) {
       node.loadT0 = performance.now();
-      if (task) this.pushLaneStack(task.dropoff);
+      if (task) {
+        this.pushLaneStack(task.dropoff);
+        const dropoffNode = this.nodeMap.get(task.dropoff);
+        if (dropoffNode) {
+          const dp = toWorld(dropoffNode.x, dropoffNode.y);
+          const from = new THREE.Vector3(agvWorld.x, 10, agvWorld.z);
+          const to = new THREE.Vector3(dp.x, 10, dp.z);
+          this.triggerArc(from, to, 20, 0.6, () => {
+            const nodeId = task.dropoff;
+            if (nodeId in BLOCK_ENTRY_POSITIONS) {
+              this.triggerGroundPulse(to, true);
+            }
+          });
+        }
+      }
     }
   }
 

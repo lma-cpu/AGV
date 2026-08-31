@@ -6,7 +6,11 @@
 %
 %   agv(Id, Battery, Status, Node)          all AGVs in the fleet
 %   task(Id, Pickup, Dropoff, Prio, AgeSec) pending tasks awaiting dispatch
-%   dist(AgvId, Node, Distance)             Euclidean distance AGV -> node
+%   dist(AgvId, Node, Distance)             road-network metres AGV -> node
+%                                           (congestion-aware path length;
+%                                           straight-line estimate only for
+%                                           non-idle AGVs, which cannot be
+%                                           chosen anyway)
 %   crosses(AgvId, TaskId, Exposure)        how much congested area the AGV's
 %                                           straight corridor to the pickup
 %                                           crosses (0 omitted)
@@ -15,9 +19,15 @@
 % Decisions are computed HERE, in Prolog, so the "why" behind every
 % assignment is a declarative rule chain the app can show verbatim:
 %
-%   eligibility  ->  effective cost (metres + congestion penalty)
+%   eligibility  ->  effective cost (road metres + congestion penalty)
 %                ->  tie-break by battery  ->  wait-time priority escalation
+%
+% dispatch_round/0 prints ONE json document between JSON_BEGIN/JSON_END
+% markers: {"trace": [...], "decisions": [...]}. The Python side parses the
+% payload structurally — no text scraping of individual records.
 % ---------------------------------------------------------------------------
+
+:- use_module(library(json)).
 
 :- dynamic agv/4.
 :- dynamic task/5.
@@ -27,7 +37,13 @@
 :- dynamic chosen/1.
 
 % ---- policy knobs ---------------------------------------------------------
-% A task waiting this many sim-seconds escalates one priority rank...
+% Defaults for standalone runs. At runtime the app retracts these and asserts
+% tuned values (see prolog.py:_build_program), so they are declared dynamic.
+:- dynamic wait_boost_after/1.
+:- dynamic congestion_penalty_per/1.
+
+% A task waiting this many sim-seconds escalates one priority rank PER
+% INTERVAL elapsed (low -> normal -> high -> emergency, capped)...
 wait_boost_after(45).
 % ...and each unit of congested-area exposure adds this much virtual
 % distance (metres) to an AGV's cost of serving that task.
@@ -41,13 +57,15 @@ eligible(Agv) :-
     Battery >= Floor,
     \+ chosen(Agv).
 
-% Starving tasks get bumped: low -> normal -> high -> emergency (capped 3).
+% Starving tasks get louder: one rank per full wait interval, capped at
+% emergency (3). Tuning the knob to 0 escalates one rank immediately.
 effective_priority(Task, P) :-
     task(Task, _, _, P0, Age),
     wait_boost_after(T),
-    (   Age >= T
-    ->  P is min(3, P0 + 1)
-    ;   P = P0
+    (   T > 0
+    ->  Steps is truncate(Age / T),
+        P is min(3, P0 + Steps)
+    ;   P is min(3, P0 + 1)
     ).
 
 % Virtual extra metres when the AGV's corridor to the pickup crosses a
@@ -59,16 +77,16 @@ penalty(Agv, Task, P) :-
     ;   P = 0
     ).
 
-% Effective assignment cost: real metres + congestion exposure penalty,
-% quantised to whole metres so "practically equal" distances become true
-% ties that the battery tie-break below can resolve.
+% Effective assignment cost: road-network metres + congestion exposure
+% penalty, quantised to whole metres so "practically equal" distances become
+% true ties that the battery tie-break below can resolve.
 cost(Agv, Task, C) :-
     task(Task, Pickup, _, _, _),
     dist(Agv, Pickup, D),
     penalty(Agv, Task, P),
     C is round(D + P).
 
-% How the winner won — emitted verbatim into the UI trace.
+% How the winner won — surfaced verbatim into the UI trace.
 win_reason(Task, Best, only_candidate) :-
     cost(Best, Task, _),
     \+ ( eligible(A), A \== Best ).
@@ -100,30 +118,72 @@ best_agv(Task, Best, Why) :-
     sort(Triples, [C-_NB-Best|_]),
     win_reason(Task, Best, Why).
 
-% run/0 — decide every pending task WITHOUT the eligibility trace (this is
-% what backend/prolog_demo.py drives). Tasks run in descending *effective*
-% priority (after wait-boost); ties keep creation order (term order).
-% chosen/1 is asserted so an AGV never gets two tasks in one round.
-run :-
-    findall(P-Task,
-            ( task(Task, _, _, _, _), effective_priority(Task, P) ),
-            Pairs),
-    sort(Pairs, Asc),
-    reverse(Asc, Desc),
-    forall(member(_-Task, Desc),
-        (   (   best_agv(Task, Best, Why),
-                effective_priority(Task, FPrio),
-                task(Task, Pickup, _, BPrio, _),
-                agv(Best, Battery, idle, Node),
-                cost(Best, Task, C),
-                assertz(chosen(Best)),
-                format('decide(~w,~w).~n', [Task, Best]),
-                format('reason(~w,~w,~w,~w,~w,~w,~w,~w).~n',
-                       [Task, Best, Battery, Node, C, Pickup, FPrio, Why]),
-                (   FPrio > BPrio
-                ->  format('boost(~w,~w,~w).~n', [Task, BPrio, FPrio])
-                ;   true
+% --- one dispatch round ----------------------------------------------------
+% Per task, in descending effective priority: first the eligibility trace
+% rows (computed BEFORE deciding, so chosen/1 from earlier tasks in this
+% round shows up as already_chased rejections), then the decision itself.
+
+eligibility_rows(Task, Rows) :-
+    task(Task, Pickup, _, _, _),
+    findall(Row,
+            (   agv(Agv, Battery, Status, _),
+                battery_floor(Floor),
+                dist(Agv, Pickup, Dist),
+                (   Status \= idle
+                ->  Row = _{'task_id': Task, 'agv_id': Agv, battery: Battery,
+                            floor: Floor, distance: Dist, reason: 'not_idle'}
+                ;   Battery < Floor
+                ->  Row = _{'task_id': Task, 'agv_id': Agv, battery: Battery,
+                            floor: Floor, distance: Dist, reason: 'below_floor'}
+                ;   chosen(Agv)
+                ->  Row = _{'task_id': Task, 'agv_id': Agv, battery: Battery,
+                            floor: Floor, distance: Dist, reason: 'already_chosen'}
+                ;   Row = _{'task_id': Task, 'agv_id': Agv, battery: Battery,
+                            status: Status, distance: Dist}
                 )
-            ;   format('decide(~w,none).~n', [Task])
-            )
-        )).
+            ),
+            Rows),
+    !.
+
+% The cut matters: chosen/1 is asserted inside, and an open choice-point
+% would let backtracking re-run the whole decision with mutated state.
+decision_row(Task, D) :-
+    task(Task, Pickup, _, BPrio, _),
+    (   best_agv(Task, Best, Why),
+        effective_priority(Task, FPrio),
+        agv(Best, Battery, idle, Node),
+        cost(Best, Task, C),
+        assertz(chosen(Best)),
+        Base = _{'task_id': Task, 'agv_id': Best, battery: Battery,
+                 node: Node, 'effective_cost': C, pickup: Pickup,
+                 priority: FPrio, why: Why},
+        (   FPrio > BPrio
+        ->  D = Base.put('base_priority', BPrio)
+        ;   D = Base
+        )
+    ;   D = _{'task_id': Task, 'agv_id': none}
+    ),
+    !.
+
+% dispatch_round/0 — the single goal the app runs. Emits one JSON document
+% (trace rows + decisions) between markers so partial stdout noise cannot
+% corrupt parsing.
+dispatch_round :-
+    findall(P-T,
+            ( task(T, _, _, _, _), effective_priority(T, P) ),
+            Pairs),
+    sort(Pairs, TaskAsc),
+    reverse(TaskAsc, TaskDesc),
+    findall(row(T, Rows, D),
+            ( member(_-T, TaskDesc),
+              eligibility_rows(T, Rows),
+              decision_row(T, D)
+            ),
+            Bagged),
+    maplist(arg(2), Bagged, RowLists),
+    append(RowLists, TraceRows),
+    maplist(arg(3), Bagged, Decisions),
+    format("JSON_BEGIN~n"),
+    json_write_dict(current_output, _{'trace': TraceRows, 'decisions': Decisions}, []),
+    nl,
+    format("JSON_END~n").

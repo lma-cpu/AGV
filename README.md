@@ -93,13 +93,14 @@ Frontend: <http://localhost:5173>
 | `AUTH_ADMIN_PASSWORD` | `harborflow` | admin password (PBKDF2-checked) |
 | `AUTH_SECRET` | `harborflow-dev-secret-change-me` | HMAC signing secret for session tokens |
 | `AI_API_KEY` | — | key for the AI provider (takes precedence) |
-| `OPENAI_API_KEY` | — | fallback key; also implies OpenAI endpoint + `gpt-4o-mini` |
-| `GROQ_API_KEY` | — | fallback key; also implies Groq endpoint + `llama-3.3-70b-versatile` |
-| `OPENROUTER_API_KEY` | — | fallback key; also implies OpenRouter endpoint + `deepseek/deepseek-chat` |
+| `GROQ_API_KEY` | — | free tier, no card; implies Groq endpoint + `openai/gpt-oss-120b` |
+| `GEMINI_API_KEY` | — | free tier, no card; implies Gemini OpenAI-compat endpoint + `gemini-2.5-flash` |
+| `OPENROUTER_API_KEY` | — | free `:free` models, no card; implies OpenRouter endpoint + `deepseek/deepseek-chat` |
+| `OPENAI_API_KEY` | — | paid fallback; implies OpenAI endpoint + `gpt-4o-mini` |
 | `AI_BASE_URL` | inferred from key | any OpenAI-compatible endpoint (e.g. `http://localhost:1234/v1`) |
 | `AI_MODEL` | provider-appropriate | model name to use |
 
-The AI assistant supports any OpenAI-compatible provider. Endpoint and model are inferred from whichever key is set — `OPENAI_API_KEY` → `https://api.openai.com/v1` + `gpt-4o-mini`; `GROQ_API_KEY` → `https://api.groq.com/openai/v1` + `llama-3.3-70b-versatile`; `OPENROUTER_API_KEY` → `https://openrouter.ai/api/v1` + `deepseek/deepseek-chat` — and can be overridden explicitly with `AI_BASE_URL` / `AI_MODEL` (e.g. a local LM Studio on `localhost:1234` or Ollama on `localhost:11434`, which need no key). Key precedence is `AI_API_KEY` → `OPENAI_API_KEY` → `GROQ_API_KEY` → `OPENROUTER_API_KEY`; set `AI_API_KEY` (or unset the other keys) to force a specific provider. The provider name shown in the UI comes from the endpoint host.
+The AI assistant supports any OpenAI-compatible provider. Endpoint and model are inferred from whichever key is set — `GROQ_API_KEY` → `https://api.groq.com/openai/v1` + `openai/gpt-oss-120b`; `GEMINI_API_KEY` → `https://generativelanguage.googleapis.com/v1beta/openai` + `gemini-2.5-flash`; `OPENROUTER_API_KEY` → `https://openrouter.ai/api/v1` + `deepseek/deepseek-chat`; `OPENAI_API_KEY` → `https://api.openai.com/v1` + `gpt-4o-mini` — and can be overridden explicitly with `AI_BASE_URL` / `AI_MODEL` (e.g. a local LM Studio on `localhost:1234` or Ollama on `localhost:11434`, which need no key). Key precedence is `AI_API_KEY` → `GROQ_API_KEY` → `GEMINI_API_KEY` → `OPENROUTER_API_KEY` → `OPENAI_API_KEY` — free tiers (Groq, Gemini, OpenRouter's `:free` models need no credit card) outrank the paid OpenAI fallback; set `AI_API_KEY` (or unset the others) to force a specific provider. Unfilled `REPLACE_WITH_YOUR_…` placeholder values count as unset, so several option stubs can coexist in `.env`. The provider name shown in the UI comes from the endpoint host.
 
 ### Requirements
 
@@ -115,7 +116,7 @@ The repo ships a single-service container (`Dockerfile` + `railway.json`): the b
 3. Railway auto-detects the `Dockerfile`. No build/start command edits are needed — the start command reads Railway's `$PORT` (falls back to `8000`).
 4. (Optional, recommended for any public URL) add env vars on the service:
    - `AUTH_REQUIRED=true`, plus `AUTH_ADMIN_PASSWORD` and `AUTH_SECRET` (see Configuration above).
-   - Any AI provider key (`OPENAI_API_KEY` / `GROQ_API_KEY` / `OPENROUTER_API_KEY`) if you want the AI assistant.
+   - Any AI provider key (`GROQ_API_KEY` / `GEMINI_API_KEY` / `OPENROUTER_API_KEY` are free, no card; `OPENAI_API_KEY` is the paid fallback) if you want the AI assistant.
 5. Railway generates a URL like `https://<service>.up.railway.app`. Open it — the login page (if auth is on) and live 3D port view load from the same origin as the API.
 
 Notes:
@@ -320,7 +321,7 @@ Constants: `PICKUP_NODES = ["QC-1","QC-2","QC-3","Gate"]`, `DROPOFF_NODES = ["a-
 Optional assignment engine. When `assignment_policy="prolog"`, task→AGV decisions are computed inside SWI-Prolog against a declarative knowledge base (`backend/prolog_kb/dispatch.pl`) instead of imperative Python.
 
 - `prolog_available()` — caches whether `swipl` is on `$PATH`.
-- `dispatch(agvs, pending_tasks, graph, battery_threshold)` — assembles one Prolog program per round: the KB plus runtime facts (per-AGV `agv/4` id/battery/status/node, per-task `task/4` id/pickup/dropoff/priority, and `dist/3` straight-line distances), then runs a single `dispatch_round` goal that, for every pending task, emits an interleaved eligibility trace — `candidate/5` (each eligible AGV + battery + distance) and `rejected/6` (reason: `not_idle`, `below_floor`, or `already_chosen`) — followed by the decision `decide/2` + rule chain `reason/7`. Returns `{ok, decisions: [{task_id, agv_id, battery, node, distance, pickup, priority}], trace: {candidates, rejected}, elapsed_ms, error}`. The KB picks the nearest *eligible* AGV (idle, above the battery floor, no double-booking).
+- `dispatch(agvs, pending_tasks, graph, battery_threshold, …)` — assembles one Prolog program per round: the KB plus runtime facts (per-AGV `agv/4` id/battery/status/node, per-task `task/5` id/pickup/dropoff/priority/age with `dist/3` road-network distances — real congestion-aware path lengths for idle AGVs via `Simulation._dispatch_distances`, straight-line estimates otherwise — and `crosses/3` corridor-exposure facts), then runs a single `dispatch_round/0` goal that prints one JSON document: an interleaved eligibility trace per task (`candidate` rows plus `rejected` rows with reason `not_idle`, `below_floor`, or `already_chosen`) followed by decisions with their rule chain (`why`: `nearest`, `tie_break_battery`, `congestion_avoided`, or `only_candidate`). Returns `{ok, decisions: [{task_id, agv_id, battery, node, effective_cost, pickup, priority, why}], trace: {candidates, rejected}, elapsed_ms, error}`. The KB picks the cheapest *eligible* AGV (idle, above the battery floor, no double-booking).
 - No `swipl`? The engine logs a `prolog_unavailable` event and falls back to the `nearest` policy — the app never crashes without Prolog.
 
 The rule chain and eligibility trace behind the most recent round are exposed via `GET /api/prolog/status` (`simulation._prolog_last`) and rendered live on the Tasks page ("Prolog Dispatch Trace" card) whenever `assignment_policy="prolog"`.
@@ -419,7 +420,7 @@ Three layers, from most to least capable, falling through on any failure:
    - `_run_plan_intent(intent, message)` starts from `planner.baseline_spec()`, applies deltas/removals/keeps, caps `sim_time_cap` at 7200 and `seeds` at 1, then `run_spec` → `summarize_result`, or `sweep` → `_summarize_sweep` (per-row: termination, sim seconds, moves/hr, completion, latency, utilization, downtime, cost-per-move).
 3. **Plain LLM chat** — builds a compact fleet-context block (`_build_fleet_context`) from the live fleet state, a terse system prompt ("plain text only, no markdown/bullets/emoji, 1–2 sentences"), last 10 history turns, `max_tokens=256`, `temperature=0.2`, 180s timeout. `_extract_reply` normalizes OpenAI-style and Anthropic-style response shapes and error bodies. Connection/timeout/HTTP failures are returned as friendly plain-text messages.
 
-- `AIAssistant(base_url="", model="")` — provider is any OpenAI-compatible endpoint configured via env (see the env table): key from `AI_API_KEY` → `OPENAI_API_KEY` → `GROQ_API_KEY` → `OPENROUTER_API_KEY`; endpoint inferred from which key is set, or explicit `AI_BASE_URL` (a local server needs no key); `_get_provider_name()` derives "OpenAI" / "Groq" / "OpenRouter" / "Local model" from the endpoint host; `_provider_configured()` decides whether to attempt the tool path (hosted providers require a key, local endpoints do not); `health()` → `GET {base_url}/models` reachable (the `/api/ai/health` endpoint, polled by the chat UI every 15s). `planner` is injected by `main.py` after construction (`ai.planner = planner`).
+- `AIAssistant(base_url="", model="")` — provider is any OpenAI-compatible endpoint configured via env (see the env table): key from `AI_API_KEY` → `GROQ_API_KEY` → `GEMINI_API_KEY` → `OPENROUTER_API_KEY` → `OPENAI_API_KEY`; endpoint inferred from which key is set, or explicit `AI_BASE_URL` (a local server needs no key); `_get_provider_name()` derives "OpenAI" / "Groq" / "Gemini" / "OpenRouter" / "Local model" from the endpoint host; `_provider_configured()` decides whether to attempt the tool path (hosted providers require a key, local endpoints do not); `health()` → `GET {base_url}/models` reachable (the `/api/ai/health` endpoint, polled by the chat UI every 15s). `planner` is injected by `main.py` after construction (`ai.planner = planner`).
 - **Grounding in reality** — `ScenarioPlanner.baseline_spec()` now derives from the live `SimConfig` (fleet/cranes, charging & routing knobs, task mode + its parameters), so a `run_what_if` delta means a delta against what is actually running.
 - Chat state: `chat_history` (last 10 turns fed to the LLM).
 

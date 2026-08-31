@@ -42,8 +42,10 @@ export default function HeroScene() {
 
   const graph = useStore((s) => s.replayGraph ?? s.graph);
   const selectedAgvId = useStore((s) => s.selectedAgvId);
+  const selectedCraneId = useStore((s) => s.selectedCraneId);
   const tasks = useStore((s) => s.tasks);
   const dark = useStore((s) => s.dark);
+  const containerState = useStore((s) => s.containerState);
   const fleetState = useFleetState();
   const [hoverAgv, setHoverAgv] = useState<string | null>(null);
   const [autoRotate, setAutoRotate] = useState(false);
@@ -93,8 +95,8 @@ export default function HeroScene() {
   }, [tasks]);
 
   useEffect(() => {
-    sceneRef.current?.setSelection(selectedAgvId);
-  }, [selectedAgvId]);
+    sceneRef.current?.setSelection(selectedAgvId ?? selectedCraneId);
+  }, [selectedAgvId, selectedCraneId]);
 
   useEffect(() => {
     sceneRef.current?.setTheme(dark);
@@ -113,8 +115,12 @@ export default function HeroScene() {
   }, [trailsVisible]);
 
   useEffect(() => {
-    sceneRef.current?.setFollowAgv(followActive ? selectedAgvId : null);
-  }, [followActive, selectedAgvId]);
+    sceneRef.current?.setContainerWorkload(containerState);
+  }, [containerState]);
+
+  useEffect(() => {
+    sceneRef.current?.setFollowAgv(followActive ? (selectedAgvId ?? selectedCraneId) : null);
+  }, [followActive, selectedAgvId, selectedCraneId]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -160,7 +166,7 @@ export default function HeroScene() {
       <div ref={containerRef} className="w-full h-full" />
 
       {/* Display toggles */}
-      <div className="absolute bottom-4 right-4 z-30 mb-12 flex items-center gap-1.5 rounded-xl border border-line bg-white/90 backdrop-blur px-2 py-1.5 shadow-sm">
+      <div className="absolute bottom-4 right-4 z-30 mb-12 glass-toolbar flex items-center gap-1.5 rounded-xl border border-line bg-white/90 backdrop-blur px-2 py-1.5 shadow-sm">
         <ControlButton
           title="Labels (L)"
           active={labelsVisible}
@@ -193,7 +199,7 @@ export default function HeroScene() {
       </div>
 
       {/* Camera controls */}
-      <div className="absolute bottom-4 right-4 z-30 flex items-center gap-1.5 rounded-xl border border-line bg-white/90 backdrop-blur px-2 py-1.5 shadow-sm">
+      <div className="absolute bottom-4 right-4 z-30 glass-toolbar flex items-center gap-1.5 rounded-xl border border-line bg-white/90 backdrop-blur px-2 py-1.5 shadow-sm">
         <ControlButton title="Zoom in" onClick={() => sceneRef.current?.zoomIn()}>
           <ZoomIn className="w-3.5 h-3.5" />
         </ControlButton>
@@ -203,7 +209,7 @@ export default function HeroScene() {
         <span className="w-px h-5 bg-slate-200/80" />
         <ControlButton
           title="Focus selected AGV (or reset view)"
-          onClick={() => sceneRef.current?.focusAgv(selectedAgvId)}
+          onClick={() => sceneRef.current?.focusAgv(selectedAgvId ?? selectedCraneId)}
         >
           <Crosshair className="w-3.5 h-3.5" />
         </ControlButton>
@@ -234,7 +240,7 @@ export default function HeroScene() {
               {hovered.agv.id}
             </span>
             <span
-              className="rounded-full px-2 py-0.5 text-[10px] font-mono font-semibold text-white"
+              className="rounded-full px-2 py-0.5 text-xs font-mono font-semibold text-white"
               style={{ background: agvColor(hovered.agv.status) }}
             >
               {hovered.agv.status}
@@ -246,12 +252,12 @@ export default function HeroScene() {
               style={{ width: `${Math.round(hovered.agv.battery)}%` }}
             />
           </div>
-          <div className="mt-1.5 flex items-center justify-between text-[11px] font-mono text-ink-faint">
+          <div className="mt-1.5 flex items-center justify-between text-[13px] font-mono text-ink-faint">
             <span>Battery</span>
             <span>{Math.round(hovered.agv.battery)}%</span>
           </div>
           {hovered.agv.destination && (
-            <div className="mt-1 flex items-center justify-between text-[11px] font-mono text-ink-faint">
+            <div className="mt-1 flex items-center justify-between text-[13px] font-mono text-ink-faint">
               <span>Destination</span>
               <span className="text-ink-soft">{hovered.agv.destination}</span>
             </div>

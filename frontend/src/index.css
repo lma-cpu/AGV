@@ -2,9 +2,42 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+@font-face {
+  font-family: "NType 82";
+  src: url("./assets/fonts/NType82-Regular.otf") format("opentype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "NType 82";
+  src: url("./assets/fonts/NType82-Headline.otf") format("opentype");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "NType 82 Mono";
+  src: url("./assets/fonts/NType82Mono-Regular.otf") format("opentype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Ndot 57";
+  src: url("./assets/fonts/Ndot57-Regular.otf") format("opentype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
 @theme {
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-sans: "NType 82", "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "Ndot 57", "NType 82 Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-dot: "Ndot 57", "NType 82 Mono", monospace;
 
   /* "Classic Harbor" — the original icy-blue / periwinkle palette (521c3f5). */
   --color-canvas: #eef4fb;
@@ -50,6 +83,19 @@
   --map-waypoint: #b8c8dd;
   --map-congestion-0: #d4e0f0;
   --chart-track: #eaf0f8;
+  --map-speed-gradient: linear-gradient(90deg, hsl(236 72% 62%), hsl(302 72% 62%));
+
+  /* Helper tokens — preserve classic look */
+  --agv-charging: #34d399;
+  --agv-maintenance: #f43f5e;
+  --agv-disabled: #334155;
+  --agv-idle: #64748b;
+  --crane: #a78bfa;
+  --battery-ok: #16a34a;
+  --battery-low: #f59e0b;
+  --battery-crit: #dc2626;
+  --speed-hue: 236;
+  --speed-sat: 72%;
 }
 
 /* ------------------------------------------------------------------ */
@@ -129,6 +175,18 @@
   --map-waypoint: #3c4d67;
   --map-congestion-0: #243448;
   --chart-track: #1c2a3c;
+
+  /* Helper tokens — same values as classic (unchanged) */
+  --agv-charging: #34d399;
+  --agv-maintenance: #f43f5e;
+  --agv-disabled: #334155;
+  --agv-idle: #64748b;
+  --crane: #a78bfa;
+  --battery-ok: #16a34a;
+  --battery-low: #f59e0b;
+  --battery-crit: #dc2626;
+  --speed-hue: 236;
+  --speed-sat: 72%;
 }
 
 /* ------------------------------------------------------------------ */
@@ -142,7 +200,7 @@
 .app-glow-blobs {
   display: none;
 }
-:is([data-scheme="deep-harbor"], [data-scheme="production"]) .app-glow-blobs {
+:is([data-scheme="deep-harbor"], [data-scheme="production"], [data-scheme="macos"]) .app-glow-blobs {
   display: block;
 }
 
@@ -242,14 +300,14 @@
   background: var(--color-accent);
 }
 /* Frosted chips / panels — the other half of the deployed look. */
-:is([data-scheme="deep-harbor"], [data-scheme="production"]) .chip {
+:is([data-scheme="deep-harbor"], [data-scheme="production"], [data-scheme="macos"]) .chip {
   background: rgba(255, 255, 255, 0.85);
   backdrop-filter: blur(8px);
 }
-.dark:is([data-scheme="deep-harbor"], [data-scheme="production"]) .chip {
+.dark:is([data-scheme="deep-harbor"], [data-scheme="production"], [data-scheme="macos"]) .chip {
   background: rgba(18, 28, 44, 0.85);
 }
-:is([data-scheme="deep-harbor"], [data-scheme="production"]) .stat-tile {
+:is([data-scheme="deep-harbor"], [data-scheme="production"], [data-scheme="macos"]) .stat-tile {
   background: rgba(255, 255, 255, 0.5);
   -webkit-backdrop-filter: blur(20px) saturate(160%);
   backdrop-filter: blur(20px) saturate(160%);
@@ -257,7 +315,7 @@
   border-radius: 16px;
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.6);
 }
-.dark:is([data-scheme="deep-harbor"], [data-scheme="production"]) .stat-tile {
+.dark:is([data-scheme="deep-harbor"], [data-scheme="production"], [data-scheme="macos"]) .stat-tile {
   background: rgba(255, 255, 255, 0.04);
   border-color: rgb(255 255 255 / 0.08);
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08);
@@ -331,6 +389,304 @@
   --color-card: #121a18;
 }
 
+/* ------------------------------------------------------------------ */
+/* Logistics — strict grayscale, flat, no glass/gradients/glow.        */
+/* ------------------------------------------------------------------ */
+[data-scheme="logistics"] {
+  --color-canvas: #ffffff;
+  --color-ink: #0b0b0b;
+  --color-ink-soft: #3f3f46;
+  --color-ink-faint: #a1a1aa;
+  --color-line: #e4e4e7;
+  --color-accent: #0b0b0b;
+  --color-accent-strong: #0b0b0b;
+  --color-accent-soft: #f4f4f5;
+  --color-navy: #18181b;
+  --color-card: #ffffff;
+
+  /* Helper tokens — logistics light (grayscale) */
+  --agv-charging: #52525b;
+  --agv-maintenance: #18181b;
+  --agv-disabled: #d4d4d8;
+  --agv-idle: #a1a1aa;
+  --crane: #52525b;
+  --battery-ok: #d4d4d8;
+  --battery-low: #a1a1aa;
+  --battery-crit: #18181b;
+  --speed-hue: 236;
+  --speed-sat: 0%;
+
+  /* Map palette — logistics light */
+  --map-bg: #fafafa;
+  --map-block: #f4f4f5;
+  --map-block-stroke: #e4e4e7;
+  --map-block-label: #a1a1aa;
+  --map-area-label: #71717a;
+  --map-node-stroke: #d4d4d8;
+  --map-node-label: #52525b;
+  --map-road: #d4d4d8;
+  --map-route: #a1a1aa;
+  --map-explored: #d4d4d8;
+  --map-path-final: #18181b;
+  --map-charge-fill: #f4f4f5;
+  --map-charge-stroke: #e4e4e7;
+  --map-charge-text: #3f3f46;
+  --map-charge-sub: #a1a1aa;
+  --map-gate-fill: #f4f4f5;
+  --map-gate-stroke: #e4e4e7;
+  --map-gate-text: #3f3f46;
+  --map-gate-sub: #a1a1aa;
+  --map-yard-fill: #f4f4f5;
+  --map-yard-stroke: #e4e4e7;
+  --map-yard-text: #3f3f46;
+  --map-yard-sub: #3f3f46;
+  --map-node-crane: #52525b;
+  --map-node-block: #a1a1aa;
+  --map-waypoint: #d4d4d8;
+  --map-congestion-0: #e4e4e7;
+  --chart-track: #f4f4f5;
+  --map-reach: #d4d4d8;
+  --map-unreach: #52525b;
+  --map-segment: #a1a1aa;
+  --map-speed-gradient: linear-gradient(90deg, #52525b, #52525b);
+
+  /* Neutralize Tailwind utility families to grayscale */
+  --color-slate-50: #fafafa;
+  --color-slate-100: #f4f4f5;
+  --color-slate-200: #e4e4e7;
+  --color-slate-300: #d4d4d8;
+  --color-slate-400: #a1a1aa;
+  --color-slate-500: #71717a;
+  --color-slate-600: #52525b;
+  --color-slate-700: #3f3f46;
+  --color-slate-800: #27272a;
+  --color-slate-900: #18181b;
+
+  --color-rose-50: #fafafa;
+  --color-rose-100: #f4f4f5;
+  --color-rose-200: #e4e4e7;
+  --color-rose-300: #d4d4d8;
+  --color-rose-400: #a1a1aa;
+  --color-rose-500: #71717a;
+  --color-rose-600: #52525b;
+  --color-rose-700: #3f3f46;
+  --color-rose-800: #27272a;
+  --color-rose-900: #18181b;
+
+  --color-emerald-50: #fafafa;
+  --color-emerald-100: #f4f4f5;
+  --color-emerald-200: #e4e4e7;
+  --color-emerald-300: #d4d4d8;
+  --color-emerald-400: #a1a1aa;
+  --color-emerald-500: #71717a;
+  --color-emerald-600: #52525b;
+  --color-emerald-700: #3f3f46;
+  --color-emerald-800: #27272a;
+  --color-emerald-900: #18181b;
+
+  --color-amber-50: #fafafa;
+  --color-amber-100: #f4f4f5;
+  --color-amber-200: #e4e4e7;
+  --color-amber-300: #d4d4d8;
+  --color-amber-400: #a1a1aa;
+  --color-amber-500: #71717a;
+  --color-amber-600: #52525b;
+  --color-amber-700: #3f3f46;
+  --color-amber-800: #27272a;
+  --color-amber-900: #18181b;
+
+  --color-blue-50: #fafafa;
+  --color-blue-100: #f4f4f5;
+  --color-blue-200: #e4e4e7;
+  --color-blue-300: #d4d4d8;
+  --color-blue-400: #a1a1aa;
+  --color-blue-500: #71717a;
+  --color-blue-600: #52525b;
+  --color-blue-700: #3f3f46;
+  --color-blue-800: #27272a;
+  --color-blue-900: #18181b;
+
+  --color-violet-50: #fafafa;
+  --color-violet-100: #f4f4f5;
+  --color-violet-200: #e4e4e7;
+  --color-violet-300: #d4d4d8;
+  --color-violet-400: #a1a1aa;
+  --color-violet-500: #71717a;
+  --color-violet-600: #52525b;
+  --color-violet-700: #3f3f46;
+  --color-violet-800: #27272a;
+  --color-violet-900: #18181b;
+
+  --color-indigo-50: #fafafa;
+  --color-indigo-100: #f4f4f5;
+  --color-indigo-200: #e4e4e7;
+  --color-indigo-300: #d4d4d8;
+  --color-indigo-400: #a1a1aa;
+  --color-indigo-500: #71717a;
+  --color-indigo-600: #52525b;
+  --color-indigo-700: #3f3f46;
+  --color-indigo-800: #27272a;
+  --color-indigo-900: #18181b;
+
+  --color-sky-50: #fafafa;
+  --color-sky-100: #f4f4f5;
+  --color-sky-200: #e4e4e7;
+  --color-sky-300: #d4d4d8;
+  --color-sky-400: #a1a1aa;
+  --color-sky-500: #71717a;
+  --color-sky-600: #52525b;
+  --color-sky-700: #3f3f46;
+  --color-sky-800: #27272a;
+  --color-sky-900: #18181b;
+}
+.dark[data-scheme="logistics"] {
+  --color-canvas: #0a0a0a;
+  --color-ink: #fafafa;
+  --color-ink-soft: #a1a1aa;
+  --color-ink-faint: #71717a;
+  --color-line: #27272a;
+  --color-accent: #fafafa;
+  --color-accent-strong: #fafafa;
+  --color-accent-soft: #27272a;
+  --color-navy: #18181b;
+  --color-card: #0f0f0f;
+
+  /* Helper tokens — logistics dark (grayscale) */
+  --agv-charging: #a1a1aa;
+  --agv-maintenance: #f4f4f5;
+  --agv-disabled: #3f3f46;
+  --agv-idle: #71717a;
+  --crane: #a1a1aa;
+  --battery-ok: #d4d4d8;
+  --battery-low: #a1a1aa;
+  --battery-crit: #fafafa;
+  --speed-hue: 236;
+  --speed-sat: 0%;
+
+  /* Map palette — logistics dark */
+  --map-bg: #0a0a0a;
+  --map-block: #0f0f0f;
+  --map-block-stroke: #27272a;
+  --map-block-label: #71717a;
+  --map-area-label: #a1a1aa;
+  --map-node-stroke: #0f0f0f;
+  --map-node-label: #a1a1aa;
+  --map-road: #3f3f46;
+  --map-route: #52525b;
+  --map-explored: #3f3f46;
+  --map-path-final: #fafafa;
+  --map-charge-fill: #0f0f0f;
+  --map-charge-stroke: #27272a;
+  --map-charge-text: #d4d4d8;
+  --map-charge-sub: #a1a1aa;
+  --map-gate-fill: #0f0f0f;
+  --map-gate-stroke: #27272a;
+  --map-gate-text: #d4d4d8;
+  --map-gate-sub: #a1a1aa;
+  --map-yard-fill: #0f0f0f;
+  --map-yard-stroke: #27272a;
+  --map-yard-text: #d4d4d8;
+  --map-yard-sub: #d4d4d8;
+  --map-node-crane: #a1a1aa;
+  --map-node-block: #52525b;
+  --map-waypoint: #3f3f46;
+  --map-congestion-0: #27272a;
+  --chart-track: #1c1c1e;
+  --map-reach: #3f3f46;
+  --map-unreach: #52525b;
+  --map-segment: #71717a;
+  --map-speed-gradient: linear-gradient(90deg, #a1a1aa, #a1a1aa);
+
+  /* Neutralize Tailwind utility families to grayscale */
+  --color-slate-50: #27272a;
+  --color-slate-100: #3f3f46;
+  --color-slate-200: #52525b;
+  --color-slate-300: #71717a;
+  --color-slate-400: #a1a1aa;
+  --color-slate-500: #d4d4d8;
+  --color-slate-600: #e4e4e7;
+  --color-slate-700: #f4f4f5;
+  --color-slate-800: #fafafa;
+  --color-slate-900: #ffffff;
+
+  --color-rose-50: #27272a;
+  --color-rose-100: #3f3f46;
+  --color-rose-200: #52525b;
+  --color-rose-300: #71717a;
+  --color-rose-400: #a1a1aa;
+  --color-rose-500: #d4d4d8;
+  --color-rose-600: #e4e4e7;
+  --color-rose-700: #f4f4f5;
+  --color-rose-800: #fafafa;
+  --color-rose-900: #ffffff;
+
+  --color-emerald-50: #27272a;
+  --color-emerald-100: #3f3f46;
+  --color-emerald-200: #52525b;
+  --color-emerald-300: #71717a;
+  --color-emerald-400: #a1a1aa;
+  --color-emerald-500: #d4d4d8;
+  --color-emerald-600: #e4e4e7;
+  --color-emerald-700: #f4f4f5;
+  --color-emerald-800: #fafafa;
+  --color-emerald-900: #ffffff;
+
+  --color-amber-50: #27272a;
+  --color-amber-100: #3f3f46;
+  --color-amber-200: #52525b;
+  --color-amber-300: #71717a;
+  --color-amber-400: #a1a1aa;
+  --color-amber-500: #d4d4d8;
+  --color-amber-600: #e4e4e7;
+  --color-amber-700: #f4f4f5;
+  --color-amber-800: #fafafa;
+  --color-amber-900: #ffffff;
+
+  --color-blue-50: #27272a;
+  --color-blue-100: #3f3f46;
+  --color-blue-200: #52525b;
+  --color-blue-300: #71717a;
+  --color-blue-400: #a1a1aa;
+  --color-blue-500: #d4d4d8;
+  --color-blue-600: #e4e4e7;
+  --color-blue-700: #f4f4f5;
+  --color-blue-800: #fafafa;
+  --color-blue-900: #ffffff;
+
+  --color-violet-50: #27272a;
+  --color-violet-100: #3f3f46;
+  --color-violet-200: #52525b;
+  --color-violet-300: #71717a;
+  --color-violet-400: #a1a1aa;
+  --color-violet-500: #d4d4d8;
+  --color-violet-600: #e4e4e7;
+  --color-violet-700: #f4f4f5;
+  --color-violet-800: #fafafa;
+  --color-violet-900: #ffffff;
+
+  --color-indigo-50: #27272a;
+  --color-indigo-100: #3f3f46;
+  --color-indigo-200: #52525b;
+  --color-indigo-300: #71717a;
+  --color-indigo-400: #a1a1aa;
+  --color-indigo-500: #d4d4d8;
+  --color-indigo-600: #e4e4e7;
+  --color-indigo-700: #f4f4f5;
+  --color-indigo-800: #fafafa;
+  --color-indigo-900: #ffffff;
+
+  --color-sky-50: #27272a;
+  --color-sky-100: #3f3f46;
+  --color-sky-200: #52525b;
+  --color-sky-300: #71717a;
+  --color-sky-400: #a1a1aa;
+  --color-sky-500: #d4d4d8;
+  --color-sky-600: #e4e4e7;
+  --color-sky-700: #f4f4f5;
+  --color-sky-800: #fafafa;
+  --color-sky-900: #ffffff;
+}
+
 /* A* search visualization: explored edges fade once the search completes */
 .map-explored-edge {
   transition: opacity 400ms ease;
@@ -347,6 +703,10 @@ body {
 
 .font-mono {
   font-family: var(--font-mono);
+}
+
+.font-dot {
+  font-family: var(--font-dot);
 }
 
 /* Shared card surface — solid, bordered, one quiet shadow. No glass. */
@@ -391,6 +751,287 @@ body {
 .dark .bg-white\/70 { background-color: rgb(19 26 52 / 0.7); }
 .dark .bg-white { background-color: var(--color-card); }
 .dark .border-white\/70 { border-color: rgb(255 255 255 / 0.12); }
+
+/* Logistics overrides: keep overlays gray in dark, fix primary button contrast */
+.dark[data-scheme="logistics"] .bg-white\/95 { background-color: rgb(15 15 15 / 0.95); }
+.dark[data-scheme="logistics"] .bg-white\/90 { background-color: rgb(15 15 15 / 0.9); }
+.dark[data-scheme="logistics"] .bg-white\/85 { background-color: rgb(15 15 15 / 0.85); }
+.dark[data-scheme="logistics"] .bg-white\/80 { background-color: rgb(15 15 15 / 0.8); }
+.dark[data-scheme="logistics"] .bg-white\/75 { background-color: rgb(15 15 15 / 0.75); }
+.dark[data-scheme="logistics"] .bg-white\/70 { background-color: rgb(15 15 15 / 0.7); }
+.dark[data-scheme="logistics"] .bg-white { background-color: var(--color-card); }
+.dark[data-scheme="logistics"] .btn-primary { color: var(--color-canvas); }
+.dark[data-scheme="logistics"] .bg-accent.text-white { color: var(--color-canvas); }
+.dark[data-scheme="logistics"] .bg-rose-500.text-white { color: var(--color-canvas); }
+
+/* Fix bg-accent buttons with white text in dark mode — when the scheme's
+   accent token is near-white (e.g. macOS dark), white text becomes
+   invisible. Override to a legible gray with dark text. */
+.dark .bg-accent.text-white {
+  background-color: #4b4b51;
+  color: #fff;
+}
+.dark .bg-accent.text-white:hover {
+  filter: brightness(1.15);
+}
+
+/* ------------------------------------------------------------------ */
+/* macOS Glass — a dedicated frosted-glass scheme.                     */
+/* Pure black & white: light frosted panes over a tonal gray backdrop,  */
+/* deep near-black panes in dark. Every glass surface below keys off    */
+/* [data-scheme="macos"].                                               */
+/* ------------------------------------------------------------------ */
+
+/* Ambient glow blobs — these sit BEHIND the frosted surfaces so the
+   backdrop blur has tone to diffuse. Used by App.tsx. Grayscale so the
+   scheme stays pure black & white while the blur stays visible. */
+[data-scheme="macos"] {
+  --blob-1: rgb(125 125 135 / 0.6);
+  --blob-2: rgb(232 232 237 / 0.95);
+  --blob-3: rgb(52 52 60 / 0.5);
+  --blob-4: rgb(245 245 248 / 0.95);
+}
+.dark[data-scheme="macos"] {
+  --blob-1: rgb(120 120 132 / 0.3);
+  --blob-2: rgb(82 82 92 / 0.26);
+  --blob-3: rgb(140 140 150 / 0.24);
+  --blob-4: rgb(58 58 66 / 0.28);
+}
+
+/* Token set — light + dark (pure black & white) */
+[data-scheme="macos"] {
+  --color-canvas: #e9e9ee;
+  --color-ink: #111113;
+  --color-ink-soft: #4b4b51;
+  --color-ink-faint: #7d7d84;
+  --color-line: rgba(0, 0, 0, 0.1);
+  --color-accent: #111113;
+  --color-accent-strong: #000000;
+  --color-accent-soft: #e4e4e9;
+  --color-navy: #1b1b1f;
+  --color-card: rgba(255, 255, 255, 0.62);
+
+  --agv-charging: #9a9a9a;
+  --agv-maintenance: #000000;
+  --agv-disabled: #c9c9ce;
+  --agv-idle: #9a9a9a;
+  --crane: #8a8a8f;
+  --battery-ok: #3f3f44;
+  --battery-low: #6b6b70;
+  --battery-crit: #000000;
+}
+.dark[data-scheme="macos"] {
+  --color-canvas: #08080a;
+  --color-ink: #f5f5f7;
+  --color-ink-soft: #a1a1a7;
+  --color-ink-faint: #636369;
+  --color-line: rgba(255, 255, 255, 0.1);
+  --color-accent: #f5f5f7;
+  --color-accent-strong: #ffffff;
+  --color-accent-soft: #232326;
+  --color-navy: #2a2a2e;
+  --color-card: rgba(255, 255, 255, 0.06);
+
+  --agv-charging: #b8b8bd;
+  --agv-maintenance: #ffffff;
+  --agv-disabled: #6f6f75;
+  --agv-idle: #8a8a8f;
+  --crane: #a8a8ad;
+  --battery-ok: #d9d9dd;
+  --battery-low: #b0b0b5;
+  --battery-crit: #ffffff;
+}
+
+/* Card — the primary frosted surface, shared across the app */
+[data-scheme="macos"] .card {
+  background: rgba(255, 255, 255, 0.42);
+  -webkit-backdrop-filter: blur(36px);
+  backdrop-filter: blur(36px);
+  border-radius: 20px;
+  padding: 24px;
+  border-color: rgba(0, 0, 0, 0.06);
+  box-shadow: 0 18px 48px -24px rgba(0, 0, 0, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+}
+.dark[data-scheme="macos"] .card {
+  background: rgba(255, 255, 255, 0.055);
+  border-color: rgba(255, 255, 255, 0.09);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.04), 0 24px 56px -24px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+[data-scheme="macos"] .card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 28px;
+  right: 28px;
+  height: 1px;
+  background: linear-gradient(to right, transparent, rgb(255 255 255 / 0.85), transparent);
+  pointer-events: none;
+}
+.dark[data-scheme="macos"] .card::before {
+  background: linear-gradient(to right, transparent, rgb(255 255 255 / 0.25), transparent);
+}
+[data-scheme="macos"] .card-hover:hover {
+  box-shadow: 0 26px 60px -26px rgba(0, 0, 0, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  transform: translateY(-2px);
+  border-color: rgba(255, 255, 255, 0.65);
+}
+.dark[data-scheme="macos"] .card-hover:hover {
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.1), 0 26px 60px -26px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  border-color: #38383d;
+}
+
+/* Generic translucent white surface (nav bar, HUD, overlays) */
+[data-scheme="macos"] .bg-white\/95 { background: rgba(255, 255, 255, 0.55); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); }
+[data-scheme="macos"] .bg-white\/90 { background: rgba(255, 255, 255, 0.5); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); }
+[data-scheme="macos"] .bg-white\/85 { background: rgba(255, 255, 255, 0.47); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); }
+[data-scheme="macos"] .bg-white\/80 { background: rgba(255, 255, 255, 0.44); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); }
+[data-scheme="macos"] .bg-white\/75 { background: rgba(255, 255, 255, 0.4); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); }
+[data-scheme="macos"] .bg-white\/70 { background: rgba(255, 255, 255, 0.38); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); }
+[data-scheme="macos"] .bg-white { background-color: rgba(255, 255, 255, 0.45); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); }
+
+.dark[data-scheme="macos"] .bg-white\/95 { background: rgba(22, 22, 26, 0.72); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); }
+.dark[data-scheme="macos"] .bg-white\/90 { background: rgba(22, 22, 26, 0.66); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); }
+.dark[data-scheme="macos"] .bg-white\/85 { background: rgba(22, 22, 26, 0.62); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); }
+.dark[data-scheme="macos"] .bg-white\/80 { background: rgba(22, 22, 26, 0.58); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); }
+.dark[data-scheme="macos"] .bg-white\/75 { background: rgba(22, 22, 26, 0.54); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); }
+.dark[data-scheme="macos"] .bg-white\/70 { background: rgba(22, 22, 26, 0.5); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); }
+.dark[data-scheme="macos"] .bg-white { background-color: rgba(22, 22, 26, 0.62); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); }
+
+/* Inner frosted tiles / rows — for hardcoded little surfaces that live
+   INSIDE glass cards and would otherwise read as solid patches. */
+[data-scheme="macos"] .glass-tile {
+  background: rgba(255, 255, 255, 0.4);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  border-color: rgba(0, 0, 0, 0.06);
+}
+.dark[data-scheme="macos"] .glass-tile {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.07);
+}
+[data-scheme="macos"] .glass-row {
+  background: rgba(255, 255, 255, 0.35);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+.dark[data-scheme="macos"] .glass-row {
+  background: rgba(255, 255, 255, 0.045);
+}
+[data-scheme="macos"] .glass-toolbar {
+  background: rgba(255, 255, 255, 0.5);
+  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(20px);
+  border-color: rgba(0, 0, 0, 0.06);
+}
+.dark[data-scheme="macos"] .glass-toolbar {
+  background: rgba(22, 22, 26, 0.55);
+  border-color: rgba(255, 255, 255, 0.09);
+}
+[data-scheme="macos"] .glass-chip {
+  background: rgba(255, 255, 255, 0.45);
+  -webkit-backdrop-filter: blur(24px);
+  backdrop-filter: blur(24px);
+  border-color: rgba(255, 255, 255, 0.7);
+  box-shadow: 0 18px 44px -22px rgba(0, 0, 0, 0.25);
+}
+.dark[data-scheme="macos"] .glass-chip {
+  background: rgba(22, 22, 26, 0.7);
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: none;
+}
+[data-scheme="macos"] .glass-panel {
+  background: rgba(255, 255, 255, 0.45);
+  -webkit-backdrop-filter: blur(32px);
+  backdrop-filter: blur(32px);
+  border-radius: 16px;
+  border-color: rgba(0, 0, 0, 0.06);
+  box-shadow: 0 24px 60px -20px rgba(0, 0, 0, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+}
+.dark[data-scheme="macos"] .glass-panel {
+  background: rgba(22, 22, 26, 0.6);
+  border-color: rgba(255, 255, 255, 0.09);
+  box-shadow: 0 24px 60px -20px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* Nav pill active + primary CTA — black & white, subtle gray gloss */
+[data-scheme="macos"] .nav-pill-active {
+  background: linear-gradient(to right, #1b1b1f, #3a3a40);
+  box-shadow: 0 10px 26px -8px rgba(0, 0, 0, 0.4);
+}
+[data-scheme="macos"] .btn-primary {
+  background: linear-gradient(to right, #1b1b1f, #3a3a40);
+  box-shadow: 0 12px 32px -10px rgba(0, 0, 0, 0.35);
+  filter: none;
+}
+[data-scheme="macos"] .btn-primary:hover {
+  box-shadow: 0 16px 44px -10px rgba(0, 0, 0, 0.5);
+}
+.dark[data-scheme="macos"] .nav-pill-active {
+  background: linear-gradient(to right, #1b1b1f, #3a3a40);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14), 0 10px 26px -8px rgba(0, 0, 0, 0.55);
+}
+.dark[data-scheme="macos"] .btn-primary {
+  background: linear-gradient(to right, #1b1b1f, #3a3a40);
+  box-shadow: 0 12px 32px -10px rgba(0, 0, 0, 0.45);
+  filter: none;
+}
+.dark[data-scheme="macos"] .btn-primary:hover {
+  box-shadow: 0 16px 44px -10px rgba(0, 0, 0, 0.6);
+}
+
+/* Translucent inner utilities that some views key off — tint to match */
+[data-scheme="macos"] .bg-slate-50 { background-color: rgba(245, 247, 252, 0.5); }
+[data-scheme="macos"] .bg-slate-100 { background-color: rgba(235, 239, 248, 0.5); }
+[data-scheme="macos"] .bg-slate-50\/70 { background-color: rgba(245, 247, 252, 0.55); }
+[data-scheme="macos"] .bg-slate-50\/60 { background-color: rgba(245, 247, 252, 0.5); }
+[data-scheme="macos"] .bg-slate-50\/50 { background-color: rgba(245, 247, 252, 0.45); }
+[data-scheme="macos"] .bg-slate-50\/40 { background-color: rgba(245, 247, 252, 0.4); }
+[data-scheme="macos"] .bg-slate-50\/80 { background-color: rgba(245, 247, 252, 0.6); }
+[data-scheme="macos"] .bg-slate-100\/70 { background-color: rgba(235, 239, 248, 0.6); }
+[data-scheme="macos"] .bg-slate-100\/90 { background-color: rgba(235, 239, 248, 0.7); }
+[data-scheme="macos"] .bg-slate-200 { background-color: rgba(224, 229, 240, 0.55); }
+[data-scheme="macos"] .bg-slate-200\/80 { background-color: rgba(224, 229, 240, 0.5); }
+[data-scheme="macos"] .bg-slate-300 { background-color: rgba(207, 214, 230, 0.55); }
+.dark[data-scheme="macos"] .bg-slate-50 { background-color: rgba(255, 255, 255, 0.04); }
+.dark[data-scheme="macos"] .bg-slate-100 { background-color: rgba(255, 255, 255, 0.05); }
+.dark[data-scheme="macos"] .bg-slate-50\/70 { background-color: rgba(255, 255, 255, 0.04); }
+.dark[data-scheme="macos"] .bg-slate-50\/60 { background-color: rgba(255, 255, 255, 0.04); }
+.dark[data-scheme="macos"] .bg-slate-50\/50 { background-color: rgba(255, 255, 255, 0.035); }
+.dark[data-scheme="macos"] .bg-slate-50\/40 { background-color: rgba(255, 255, 255, 0.03); }
+.dark[data-scheme="macos"] .bg-slate-50\/80 { background-color: rgba(255, 255, 255, 0.045); }
+.dark[data-scheme="macos"] .bg-slate-100\/70 { background-color: rgba(255, 255, 255, 0.05); }
+.dark[data-scheme="macos"] .bg-slate-100\/90 { background-color: rgba(255, 255, 255, 0.055); }
+.dark[data-scheme="macos"] .bg-slate-200 { background-color: rgba(255, 255, 255, 0.05); }
+.dark[data-scheme="macos"] .bg-slate-200\/80 { background-color: rgba(255, 255, 255, 0.045); }
+.dark[data-scheme="macos"] .bg-slate-300 { background-color: rgba(255, 255, 255, 0.06); }
+
+/* Map palette — grayscale so the 2D PortMap matches B&W glass UI */
+[data-scheme="macos"] {
+  --map-bg: rgba(233, 233, 238, 0.75);
+  --map-block: #f0f0f3;
+  --map-block-stroke: #d6d6dc;
+  --map-road: #c4c4ca;
+  --map-route: #9a9aa1;
+  --map-node-stroke: #ffffff;
+  --map-charge-fill: #f4f4f6;
+  --map-charge-stroke: #c8c8ce;
+  --map-gate-fill: #eeeef1;
+  --map-yard-fill: #ececef;
+  --chart-track: #e6e6ea;
+}
+.dark[data-scheme="macos"] {
+  --map-bg: rgba(12, 12, 15, 0.92);
+  --map-block: #1d1d21;
+  --map-block-stroke: #26262b;
+  --map-road: #3d3d43;
+  --map-route: #4e4e55;
+  --map-node-stroke: #0c0c0e;
+  --map-charge-fill: #161619;
+  --map-charge-stroke: #2a2a2f;
+  --map-yard-fill: #1d1d21;
+  --map-gate-fill: #1a1a1d;
+  --chart-track: #26262b;
+}
 
 /* Hide scrollbars for horizontal nav */
 .no-scrollbar::-webkit-scrollbar {
@@ -476,3 +1117,103 @@ body {
     print-color-adjust: exact;
   }
 }
+
+/* =========================================================================
+   TopNav redesign — frosted icon buttons, section dividers, adaptive nav.
+   Delimited block so it can be reverted independently of prior changes.
+   ========================================================================= */
+/* Basis: a translucent frosted round icon control that sits naturally on the
+   glass bar in every scheme. */
+.topnav-icon-btn {
+  width: 2.25rem;      /* w-9 */
+  height: 2.25rem;     /* h-9 */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.75rem;
+  color: var(--color-ink-soft);
+  transition: background-color 0.15s ease, color 0.15s ease;
+  position: relative;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
+  background: transparent;
+}
+:is([data-scheme="deep-harbor"], [data-scheme="production"], [data-scheme="macos"]) .topnav-icon-btn {
+  background: rgba(255, 255, 255, 0.45);
+}
+.dark:is([data-scheme="deep-harbor"], [data-scheme="production"], [data-scheme="macos"]) .topnav-icon-btn {
+  background: rgba(255, 255, 255, 0.06);
+}
+.topnav-icon-btn:hover {
+  color: var(--color-ink);
+}
+:is([data-scheme="deep-harbor"], [data-scheme="production"], [data-scheme="macos"]) .topnav-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.65);
+}
+.dark:is([data-scheme="deep-harbor"], [data-scheme="production"], [data-scheme="macos"]) .topnav-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+/* Selected/active icon state — frosted "pressed" pill matching the active
+   nav treatment instead of a solid accent block. */
+.topnav-icon-btn[aria-pressed="true"],
+.topnav-icon-btn.active {
+  color: var(--color-ink);
+  background: rgba(0, 0, 0, 0.06);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6), 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+.dark .topnav-icon-btn[aria-pressed="true"],
+.dark .topnav-icon-btn.active {
+  background: rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 2px 8px rgba(0, 0, 0, 0.3);
+}
+[data-scheme="macos"] .topnav-icon-btn[aria-pressed="true"],
+[data-scheme="macos"] .topnav-icon-btn.active {
+  background: linear-gradient(to right, #1b1b1f, #3a3a40);
+  color: #fff;
+  box-shadow: 0 8px 20px -10px rgba(0, 0, 0, 0.45);
+}
+.dark[data-scheme="macos"] .topnav-icon-btn[aria-pressed="true"],
+.dark[data-scheme="macos"] .topnav-icon-btn.active {
+  background: linear-gradient(to right, #1b1b1f, #3a3a40);
+  color: #fff;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14), 0 8px 20px -10px rgba(0, 0, 0, 0.5);
+}
+
+/* Thin vertical divider between right-side groups. */
+.topnav-divider {
+  width: 1px;
+  height: 1.5rem;
+  margin: 0 0.25rem;
+  background: var(--color-line);
+}
+
+/* Adaptive nav — icon-only pills on medium widths keep everything in the
+   fixed bar with no scroll strip; labels reappear at xl. */
+.topnav-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  border-radius: 0.6rem;
+  padding: 0.375rem 0.5rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--color-ink-soft);
+  transition: color 0.15s ease;
+  position: relative;
+}
+.topnav-pill:hover {
+  color: var(--color-ink);
+}
+.topnav-pill-label {
+  display: none;
+}
+@media (min-width: 1280px) {
+  .topnav-pill-label {
+    display: inline;
+  }
+  .topnav-pill {
+    padding: 0.375rem 0.75rem;
+  }
+}
+

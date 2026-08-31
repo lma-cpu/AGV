@@ -23,15 +23,15 @@ export function nodeColor(type: string): string {
 export function agvColor(status: string): string {
   switch (status) {
     case "en_route": return "var(--color-accent)";
-    case "charging": return "#34d399";
-    case "maintenance": return "#f43f5e";
-    case "disabled": return "#334155";
-    default: return "#64748b";
+    case "charging": return "var(--agv-charging)";
+    case "maintenance": return "var(--agv-maintenance)";
+    case "disabled": return "var(--agv-disabled)";
+    default: return "var(--agv-idle)";
   }
 }
 
 export function craneColor(): string {
-  return "#a78bfa";
+  return "var(--crane)";
 }
 
 /* Map graph coords (x → X, y → Z) so the scene matches the 2D layout */

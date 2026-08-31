@@ -1,11 +1,10 @@
 import { useMemo, useState } from "react";
 import { ArrowRight, CheckCircle2, ClipboardList, MapPin, Plus, Timer, Truck } from "lucide-react";
 import { useStore } from "../../stores/useStore";
-import { Card, CardLabel, CardTitle, PageHeader, StatusBadge, GlowButton, Stat, Skeleton } from "../ui/ui";
+import { Card, CardTitle, StatusBadge, GlowButton, Stat, Skeleton } from "../ui/ui";
 import type { Task, TasksData } from "../../types";
 import { agvsOnly } from "../../helpers/fleet";
 import { apiReq } from "../../api/request";
-import PrologReasoningCard from "./PrologReasoningCard";
 
 const PRIORITY_RANK: Record<string, number> = { emergency: 0, high: 1, normal: 2, low: 3 };
 
@@ -27,7 +26,7 @@ function timeAgo(ts: number, now: number): string {
 }
 
 export default function TasksView() {
-  const { tasks, setTasks, graph, fleet, simTime, pushToast } = useStore();
+  const { tasks, setTasks, graph, fleet, simTime, pushToast, batteryThreshold } = useStore();
 
   const [pickup, setPickup] = useState("");
   const [dropoff, setDropoff] = useState("");
@@ -52,9 +51,26 @@ export default function TasksView() {
     [graph]
   );
 
+  const PICKUP_NODES = ["QC-1", "QC-2", "QC-3", "a-entry", "b-entry", "c-entry", "d-entry", "e-entry", "f-entry"];
+  const DROPOFF_NODES = ["a-entry", "b-entry", "c-entry", "d-entry", "e-entry", "f-entry", "Gate"];
+
+  const pickupOptions = useMemo(
+    () => nodeOptions.filter((n) => PICKUP_NODES.includes(n.id)),
+    [nodeOptions]
+  );
+
+  const dropoffOptions = useMemo(
+    () => nodeOptions.filter((n) => DROPOFF_NODES.includes(n.id)),
+    [nodeOptions]
+  );
+
+  // The backend refuses to dispatch any AGV whose battery is at or below the
+  // charge_return_threshold (batteryThreshold, adjustable). Only show AGVs the
+  // backend will actually accept, so users aren't offered an "assignable" AGV
+  // that always fails with "No path found".
   const assignableAgvs = useMemo(
-    () => agvsOnly(fleet).filter((a) => a.status === "idle" && a.battery > 20),
-    [fleet]
+    () => agvsOnly(fleet).filter((a) => a.status === "idle" && a.battery > batteryThreshold),
+    [fleet, batteryThreshold]
   );
 
   const sortedPending = useMemo(
@@ -134,11 +150,10 @@ export default function TasksView() {
 
   return (
     <div className="w-[min(1240px,100%-2rem)] mx-auto pb-8">
-      <PageHeader title="Tasks" />
-
-      {/* KPI strip — skeleton until the first WS push lands */}
+      {/* mt-6 matches the PageHeader gap on the other pages now that this
+          page has no title row */}
       {fleet.length > 0 ? (
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4 mt-6">
           <Stat label="Pending" value={tasks.pending.length} tone="accent" icon={<ClipboardList className="w-4 h-4" />} />
           <Stat label="Active" value={tasks.active.length} tone="blue" icon={<Truck className="w-4 h-4" />} />
           <Stat label="Completed" value={tasks.completed.length} tone="green" icon={<CheckCircle2 className="w-4 h-4" />} />
@@ -146,20 +161,21 @@ export default function TasksView() {
           <Stat label="Ready AGVs" value={assignableAgvs.length} icon={<Timer className="w-4 h-4" />} />
         </div>
       ) : (
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4 mt-6">
           {[0, 1, 2, 3].map((i) => (
             <Skeleton key={i} className="h-[62px]" />
           ))}
         </div>
       )}
 
+      {/* Locked-height row: both cards are always the same size; the queue
+          never expands past the create-task card — it scrolls internally */}
       <div className="grid grid-cols-2 xl:grid-cols-12 gap-4">
         {/* New task form */}
-        <Card className="xl:col-span-5 col-span-2">
-          <CardLabel>New Transport Job</CardLabel>
-          <CardTitle className="mt-1">Create Task</CardTitle>
+        <Card id="create-task-card" className="xl:col-span-5 col-span-2 flex flex-col h-[420px]">
+          <CardTitle>Create Task</CardTitle>
 
-          <div className="mt-4 space-y-3">
+          <div className="mt-4 flex-1 min-h-0 space-y-3 overflow-y-auto soft-scroll pr-1">
             <Field label="Pickup node">
               <select
                 value={pickup}
@@ -167,7 +183,7 @@ export default function TasksView() {
                 className="w-full text-xs font-mono bg-slate-500/10 border border-line/60 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-accent/30 text-ink"
               >
                 <option value="" className="bg-navy text-ink">Select pickup…</option>
-                {nodeOptions.map((n) => (
+                {pickupOptions.map((n) => (
                   <option key={n.id} value={n.id} className="bg-navy text-ink">{n.id} · {n.type}</option>
                 ))}
               </select>
@@ -180,7 +196,7 @@ export default function TasksView() {
                 className="w-full text-xs font-mono bg-slate-500/10 border border-line/60 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-accent/30 text-ink"
               >
                 <option value="" className="bg-navy text-ink">Select dropoff…</option>
-                {nodeOptions.map((n) => (
+                {dropoffOptions.map((n) => (
                   <option key={n.id} value={n.id} className="bg-navy text-ink">{n.id} · {n.type}</option>
                 ))}
               </select>
@@ -211,7 +227,7 @@ export default function TasksView() {
               </select>
             </Field>
 
-            {formError && <div className="text-[10px] font-mono text-rose-500">{formError}</div>}
+            {formError && <div className="text-xs font-mono text-rose-500">{formError}</div>}
 
             <GlowButton
               onClick={createTask}
@@ -223,19 +239,19 @@ export default function TasksView() {
           </div>
         </Card>
 
-        {/* Pending queue */}
-        <Card className="xl:col-span-7 col-span-2">
+        {/* Pending queue — same fixed height as the create-task card:
+            fixed frame, internal scroll */}
+        <Card className="xl:col-span-7 col-span-2 flex flex-col h-[420px]">
           <div className="flex items-center justify-between">
-            <div>
-              <CardLabel>Awaiting Dispatch</CardLabel>
-              <CardTitle className="mt-1">Pending Queue</CardTitle>
-            </div>
+            <CardTitle>Pending Queue</CardTitle>
             <StatusBadge label={`${tasks.pending.length} queued`} tone="accent" />
           </div>
 
-          <div className="mt-4 space-y-2">
+          {/* min-h-0 lets this flex child shrink below its content so the
+              list scrolls instead of growing the card */}
+          <div className="mt-4 flex-1 min-h-0 space-y-2 overflow-y-auto soft-scroll pr-1">
             {sortedPending.length === 0 && (
-              <div className="rounded-2xl border border-dashed border-line/60 px-3 py-8 text-center text-[11px] font-mono text-ink-faint">
+              <div className="rounded-2xl border border-dashed border-line/60 px-3 py-8 text-center text-[13px] font-mono text-ink-faint">
                 No pending tasks — create one above
               </div>
             )}
@@ -260,14 +276,15 @@ export default function TasksView() {
         </Card>
       </div>
 
+      {/* Fixed-height row: both cards are always the same size, whatever
+          their contents are doing */}
       <div className="grid grid-cols-2 xl:grid-cols-12 gap-4 mt-4">
         {/* Active */}
-        <Card className="xl:col-span-6 col-span-2">
-          <CardLabel>In Progress</CardLabel>
-          <CardTitle className="mt-1">Active Tasks</CardTitle>
-          <div className="mt-4 space-y-2">
+        <Card className="xl:col-span-6 col-span-2 flex flex-col h-[400px]">
+          <CardTitle>Active Tasks</CardTitle>
+          <div className="mt-4 flex-1 min-h-0 space-y-2 overflow-y-auto soft-scroll pr-1">
             {tasks.active.length === 0 && (
-              <div className="rounded-2xl border border-dashed border-line/60 px-3 py-8 text-center text-[11px] font-mono text-ink-faint">
+              <div className="rounded-2xl border border-dashed border-line/60 px-3 py-8 text-center text-[13px] font-mono text-ink-faint">
                 No active tasks
               </div>
             )}
@@ -278,12 +295,11 @@ export default function TasksView() {
         </Card>
 
         {/* Completed */}
-        <Card className="xl:col-span-6 col-span-2">
-          <CardLabel>Delivered</CardLabel>
-          <CardTitle className="mt-1">Recent Completions</CardTitle>
-          <div className="mt-4 space-y-2">
+        <Card className="xl:col-span-6 col-span-2 flex flex-col h-[400px]">
+          <CardTitle>Recent Completions</CardTitle>
+          <div className="mt-4 flex-1 min-h-0 space-y-2 overflow-y-auto soft-scroll pr-1">
             {recentCompleted.length === 0 && (
-              <div className="rounded-2xl border border-dashed border-line/60 px-3 py-8 text-center text-[11px] font-mono text-ink-faint">
+              <div className="rounded-2xl border border-dashed border-line/60 px-3 py-8 text-center text-[13px] font-mono text-ink-faint">
                 No completed tasks yet
               </div>
             )}
@@ -293,10 +309,6 @@ export default function TasksView() {
           </div>
         </Card>
       </div>
-
-      <div className="mt-4">
-        <PrologReasoningCard />
-      </div>
     </div>
   );
 }
@@ -304,7 +316,7 @@ export default function TasksView() {
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <label className="block">
-      <span className="text-[11px] font-mono text-ink-soft block mb-1">{label}</span>
+      <span className="text-[13px] font-mono text-ink-soft block mb-1">{label}</span>
       {children}
     </label>
   );
@@ -312,7 +324,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 
 function Route({ t }: { t: Task }) {
   return (
-    <div className="flex items-center gap-1.5 text-[11px] font-mono text-ink">
+    <div className="flex items-center gap-1.5 text-[13px] font-mono text-ink">
       <span className="px-1.5 py-0.5 rounded-md bg-slate-500/15 border border-line/40 text-ink-soft">{t.pickup_node}</span>
       <ArrowRight className="w-3 h-3 text-ink-faint shrink-0" />
       <span className="px-1.5 py-0.5 rounded-md bg-slate-500/15 border border-line/40 text-ink-soft">{t.dropoff_node}</span>
@@ -342,9 +354,9 @@ function PendingRow({
   return (
     <div className="rounded-2xl border border-line/60 bg-slate-500/10 p-3">
       <div className="flex items-center gap-2">
-        <span className="text-[10px] font-mono text-accent-strong font-semibold">{task.id}</span>
+        <span className="text-xs font-mono text-accent-strong font-semibold">{task.id}</span>
         <StatusBadge label={task.priority} tone={PRIORITY_TONES[task.priority] || "neutral"} />
-        <span className="ml-auto text-[9px] font-mono text-ink-faint">{timeAgo(task.created_at, now)}</span>
+        <span className="ml-auto text-[11px] font-mono text-ink-faint">{timeAgo(task.created_at, now)}</span>
       </div>
       <div className="mt-1.5">
         <Route t={task} />
@@ -367,13 +379,13 @@ function PendingRow({
             <GlowButton
               onClick={onAssign}
               disabled={agvs.length === 0}
-              className="px-3 py-1.5 rounded-lg text-[11px]"
+              className="px-3 py-1.5 rounded-lg text-[13px]"
             >
               Assign
             </GlowButton>
             <button
               onClick={onToggle}
-              className="px-2 py-1.5 rounded-lg text-[11px] font-mono text-ink-faint hover:bg-white/10 border border-line/60"
+              className="px-2 py-1.5 rounded-lg text-[13px] font-mono text-ink-faint hover:bg-white/10 border border-line/60"
             >
               Cancel
             </button>
@@ -381,7 +393,7 @@ function PendingRow({
         ) : (
           <GlowButton
             onClick={onToggle}
-            className="px-3 py-1.5 rounded-lg text-[11px]"
+            className="px-3 py-1.5 rounded-lg text-[13px]"
           >
             <Truck className="w-3 h-3" /> Assign AGV
           </GlowButton>
@@ -395,19 +407,19 @@ function TaskRow({ task, agv, now }: { task: Task; agv?: { id: string; status: s
   return (
     <div className="rounded-2xl border border-line/60 bg-slate-500/10 p-3">
       <div className="flex items-center gap-2">
-        <span className="text-[10px] font-mono text-blue-600 dark:text-blue-400 font-semibold">{task.id}</span>
+        <span className="text-xs font-mono text-accent-strong font-semibold">{task.id}</span>
         <StatusBadge label={task.priority} tone={PRIORITY_TONES[task.priority] || "neutral"} />
-        <span className="ml-auto text-[9px] font-mono text-ink-faint">{timeAgo(task.created_at, now)}</span>
+        <span className="ml-auto text-[11px] font-mono text-ink-faint">{timeAgo(task.created_at, now)}</span>
       </div>
       <div className="mt-1.5 flex flex-wrap items-center gap-2">
         <Route t={task} />
         {agv ? (
-          <span className="flex items-center gap-1.5 text-[10px] font-mono text-ink-soft">
+          <span className="flex items-center gap-1.5 text-xs font-mono text-ink-soft">
             <Truck className="w-3 h-3 text-accent-strong" />
             {agv.id} · {agv.status.replace("_", " ")}
           </span>
         ) : (
-          <span className="text-[10px] font-mono text-ink-faint">unassigned</span>
+          <span className="text-xs font-mono text-ink-faint">unassigned</span>
         )}
       </div>
     </div>
@@ -418,9 +430,9 @@ function CompletedRow({ task, now }: { task: Task; now: number }) {
   return (
     <div className="rounded-2xl border border-emerald-500/20 bg-emerald-500/10 p-3">
       <div className="flex items-center gap-2">
-        <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400 font-semibold">{task.id}</span>
-        {task.assigned_agv && <span className="text-[10px] font-mono text-ink-soft">{task.assigned_agv}</span>}
-        <span className="ml-auto text-[9px] font-mono text-ink-faint">
+        <span className="text-xs font-mono text-emerald-600 dark:text-emerald-400 font-semibold">{task.id}</span>
+        {task.assigned_agv && <span className="text-xs font-mono text-ink-soft">{task.assigned_agv}</span>}
+        <span className="ml-auto text-[11px] font-mono text-ink-faint">
           {task.completed_at ? timeAgo(task.completed_at, now) : "—"}
         </span>
       </div>

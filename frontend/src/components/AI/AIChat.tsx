@@ -22,7 +22,7 @@ export default function AIChat() {
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
-  const [online, setOnline] = useState<boolean | null>(null);
+  const [aiStatus, setAiStatus] = useState<{ name: string; model: string; online: boolean } | null>(null);
   const [clearArmed, setClearArmed] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -40,10 +40,10 @@ export default function AIChat() {
     let alive = true;
     const check = async () => {
       try {
-        const data = await apiReq<{ online: boolean }>("/api/ai/health");
-        if (alive) setOnline(!!data.online);
+        const data = await apiReq<{ provider?: string; model?: string; online: boolean }>("/api/ai/health");
+        if (alive) setAiStatus({ name: data.provider || "AI", model: data.model || "", online: !!data.online });
       } catch {
-        if (alive) setOnline(false);
+        if (alive) setAiStatus({ name: "", model: "", online: false });
       }
     };
     check();
@@ -182,7 +182,7 @@ export default function AIChat() {
           exit={{ opacity: 0, y: 14, scale: 0.97 }}
           transition={{ duration: 0.18, ease: "easeOut" }}
           style={pos ? { left: pos.x, top: pos.y } : undefined}
-          className={`fixed z-50 flex flex-col bg-white dark:bg-[var(--color-card)] border border-line rounded-2xl shadow-xl ${
+          className={`fixed z-50 glass-panel flex flex-col bg-white dark:bg-[var(--color-card)] border border-line rounded-2xl shadow-xl ${
             pos
               ? "w-[min(380px,calc(100vw-2rem))] h-[420px]"
               : "inset-x-3 bottom-3 h-[min(72vh,560px)] sm:inset-x-auto sm:bottom-auto sm:top-[84px] sm:right-4 sm:h-[420px] sm:w-[380px]"
@@ -200,14 +200,18 @@ export default function AIChat() {
                 <Bot className="w-4 h-4" />
                 <span
                   className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-white ${
-                    online === false ? "bg-rose-400" : "bg-emerald-400"
+                    aiStatus?.online === false ? "bg-rose-400" : "bg-emerald-400"
                   }`}
                 />
               </span>
               <div className="min-w-0">
                 <span className="block text-xs font-semibold text-ink">Assistant</span>
-                <span className="block text-[9px] font-mono text-ink-faint truncate">
-                  {online === null ? "checking provider…" : online ? "online · local model" : "provider offline"}
+                <span className="block text-[11px] font-mono text-ink-faint truncate">
+                  {aiStatus === null
+                    ? "checking provider…"
+                    : aiStatus.online
+                      ? [aiStatus.name, aiStatus.model].filter(Boolean).join(" · ")
+                      : `${aiStatus.name || "provider"} offline`}
                 </span>
               </div>
             </div>
@@ -255,7 +259,7 @@ export default function AIChat() {
                     <button
                       key={s}
                       onClick={() => sendMessage(s)}
-                      className="px-3 py-1.5 rounded-full border border-line bg-slate-50 text-[11px] font-medium text-ink-soft hover:bg-accent-soft hover:text-accent-strong hover:border-accent/30 transition-colors"
+                      className="px-3 py-1.5 rounded-full border border-line bg-slate-50 text-[13px] font-medium text-ink-soft hover:bg-accent-soft hover:text-accent-strong hover:border-accent/30 transition-colors"
                     >
                       {s}
                     </button>
@@ -298,7 +302,7 @@ export default function AIChat() {
                 <Send className="w-3.5 h-3.5" />
               </GlowButton>
             </div>
-            <div className="mt-1.5 px-0.5 text-[9px] font-mono text-ink-faint">
+            <div className="mt-1.5 px-0.5 text-[11px] font-mono text-ink-faint">
               Enter to send · Shift+Enter for newline
             </div>
           </div>

@@ -27,7 +27,7 @@ export function Card({
 
 export function CardLabel({ children, className = "" }: { children: ReactNode; className?: string }) {
   return (
-    <div className={`text-[10px] font-mono uppercase tracking-[0.14em] text-ink-faint ${className}`}>
+    <div className={`text-xs font-mono uppercase tracking-[0.14em] text-ink-faint ${className}`}>
       {children}
     </div>
   );
@@ -48,14 +48,14 @@ export function StatusBadge({ label, tone = "neutral", className = "" }: { label
   const tones: Record<string, string> = {
     neutral: "bg-slate-100 text-slate-600",
     accent: "bg-accent-soft text-accent-strong",
-    blue: "bg-blue-50 text-blue-600",
+    blue: "bg-accent/15 text-accent-strong",
     amber: "bg-amber-50 text-amber-600",
     red: "bg-rose-50 text-rose-600",
     green: "bg-emerald-50 text-emerald-600",
     dark: "bg-slate-700 text-slate-100",
   };
   return (
-    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-medium capitalize ${tones[tone] || tones.neutral} ${className}`}>
+    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-mono font-medium capitalize ${tones[tone] || tones.neutral} ${className}`}>
       {label.replace("_", " ")}
     </span>
   );
@@ -164,11 +164,11 @@ export type StatTone = "default" | "accent" | "blue" | "amber" | "red" | "green"
 export const kpiTones: Record<StatTone, string> = {
   default: "bg-slate-100 text-slate-600",
   accent: "bg-accent-soft text-accent-strong",
-  blue: "bg-blue-50 text-blue-600",
+  blue: "bg-accent/15 text-accent-strong",
   amber: "bg-amber-50 text-amber-600",
   red: "bg-rose-50 text-rose-600",
   green: "bg-emerald-50 text-emerald-600",
-  violet: "bg-violet-500/15 text-violet-600 dark:text-violet-400",
+  violet: "bg-accent/15 text-accent-strong",
 };
 
 /* ------------------------------------------------------------------ */
@@ -201,11 +201,11 @@ export function Stat({
         <div className="min-w-0">
           {/* Single-line label: wide-tracked mono wrapped badly in narrow
               columns and pushed the number away from its label. */}
-          <div className="text-[10px] font-mono uppercase tracking-[0.08em] text-ink-faint whitespace-nowrap truncate">
+          <div className="text-xs font-mono uppercase tracking-[0.08em] text-ink-faint whitespace-nowrap truncate">
             {label}
           </div>
-          <div className="mt-px text-lg font-semibold text-ink leading-tight tabular-nums">{value}</div>
-          {sub && <div className="text-[10px] text-ink-faint truncate">{sub}</div>}
+          <div className="mt-px text-2xl font-dot text-ink leading-tight tabular-nums">{value}</div>
+          {sub && <div className="text-xs text-ink-faint truncate">{sub}</div>}
         </div>
       </div>
     </div>
@@ -217,9 +217,9 @@ export function Stat({
 /* ------------------------------------------------------------------ */
 export function MiniStat({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-xl bg-slate-500/10 border border-line/60 px-3 py-2">
-      <div className="text-[9px] font-mono uppercase tracking-wide text-ink-faint">{label}</div>
-      <div className="text-sm font-bold text-ink mt-0.5 tabular-nums">{value}</div>
+    <div className="glass-tile rounded-xl bg-slate-500/10 border border-line/60 px-3 py-2">
+      <div className="text-[11px] font-mono uppercase tracking-wide text-ink-faint">{label}</div>
+      <div className="text-sm font-dot text-ink mt-0.5 tabular-nums">{value}</div>
     </div>
   );
 }
@@ -232,24 +232,12 @@ export function prefersReducedMotion(): boolean {
 /* ------------------------------------------------------------------ */
 /* Section header for pages                                            */
 /* ------------------------------------------------------------------ */
-export function PageHeader({
-  eyebrow,
-  title,
-  subtitle,
-  right,
-}: {
-  eyebrow?: string;
-  title: string;
-  subtitle?: string;
-  right?: ReactNode;
-}) {
+export function PageHeader({ right }: { right?: ReactNode }) {
+  /* Titles were dropped — the top nav already says where you are. This now
+     only hosts per-page controls (badges, buttons) at the top-right. */
+  if (!right) return null;
   return (
-    <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
-      <div>
-        {eyebrow && <div className="text-[10px] font-mono uppercase tracking-[0.16em] text-accent mb-1">{eyebrow}</div>}
-        <h1 className="text-2xl font-bold tracking-tight text-ink">{title}</h1>
-        {subtitle && <p className="text-sm text-ink-soft mt-1">{subtitle}</p>}
-      </div>
+    <div className="flex flex-wrap items-center justify-end gap-4 mb-6">
       {right}
     </div>
   );

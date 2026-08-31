@@ -9,8 +9,8 @@ export function getGraph(): Promise<GraphData> {
   return apiReq<GraphData>("/api/graph");
 }
 
-export function getFleet(): Promise<{ agvs: AGV[] }> {
-  return apiReq<{ agvs: AGV[] }>("/api/fleet");
+export function getFleet(): Promise<{ agvs: AGV[]; battery_threshold?: number }> {
+  return apiReq<{ agvs: AGV[]; battery_threshold?: number }>("/api/fleet");
 }
 
 export function getEvents(limit = 50): Promise<{ events: LogEvent[] }> {

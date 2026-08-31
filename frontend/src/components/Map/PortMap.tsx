@@ -31,7 +31,7 @@ interface PathSearchResult {
 function speedColor(s: number, max: number): string {
   const t = Math.min(1, Math.max(0, s / Math.max(max, 1)));
   const hue = 236 + t * 66;
-  return `hsl(${hue.toFixed(0)}, 72%, 62%)`;
+  return `hsl(${hue.toFixed(0)}, var(--speed-sat, 72%), 62%)`;
 }
 
 export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
@@ -39,6 +39,8 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
   const fleet = useStore((s) => s.replayFleet ?? s.fleet);
   const selectedAgvId = useStore((s) => s.selectedAgvId);
   const selectAgv = useStore((s) => s.selectAgv);
+  const selectedCraneId = useStore((s) => s.selectedCraneId);
+  const selectCrane = useStore((s) => s.selectCrane);
   const astroPopupOpen = useStore((s) => s.astroPopupOpen);
   const setAstroPopupOpen = useStore((s) => s.setAstroPopupOpen);
   const startNode = useStore((s) => s.startNode);
@@ -324,7 +326,7 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
           if (!prev || !curr) return null;
           return (
             <line key={`dijk-${i}`} x1={prev.x} y1={prev.y} x2={curr.x} y2={curr.y}
-              stroke="#6b7280" strokeWidth={2} strokeDasharray="6 3" strokeLinecap="round" opacity={0.7} />
+              stroke="var(--map-segment)" strokeWidth={2} strokeDasharray="6 3" strokeLinecap="round" opacity={0.7} />
           );
         })}
 
@@ -378,7 +380,7 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
           const pos = nodeMap.get(currentNode.node);
           if (!pos) return null;
           return (
-            <circle cx={pos.x} cy={pos.y} r={7} fill="#f59e0b" opacity={0.8}>
+            <circle cx={pos.x} cy={pos.y} r={7} fill="var(--map-path-final)" opacity={0.8}>
               <animate attributeName="r" values="5;9;5" dur="0.5s" repeatCount="indefinite" />
             </circle>
           );
@@ -421,14 +423,14 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
               )}
               {markerStart === n.id && (
                 <g className="pointer-events-none" data-no-pan="true">
-                  <circle cx={n.x} cy={n.y} r={9} fill="none" stroke="#22c55e" strokeWidth={3} />
-                  <circle cx={n.x} cy={n.y} r={2.5} fill="#22c55e" />
+                  <circle cx={n.x} cy={n.y} r={9} fill="none" stroke="var(--map-reach)" strokeWidth={3} />
+                  <circle cx={n.x} cy={n.y} r={2.5} fill="var(--map-reach)" />
                 </g>
               )}
               {markerEnd === n.id && markerEnd !== markerStart && (
                 <g className="pointer-events-none" data-no-pan="true">
-                  <circle cx={n.x} cy={n.y} r={9} fill="none" stroke="#ef4444" strokeWidth={3} />
-                  <circle cx={n.x} cy={n.y} r={2.5} fill="#ef4444" />
+                  <circle cx={n.x} cy={n.y} r={9} fill="none" stroke="var(--map-unreach)" strokeWidth={3} />
+                  <circle cx={n.x} cy={n.y} r={2.5} fill="var(--map-unreach)" />
                 </g>
               )}
             </g>
@@ -448,7 +450,7 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
             transition={AGV_TWEEN}
             className="cursor-pointer"
             data-no-pan="true"
-            onClick={(e) => { e.stopPropagation(); selectAgv(agv.id); }}
+            onClick={(e) => { e.stopPropagation(); (agv.is_crane ? selectCrane : selectAgv)(agv.id); }}
             onMouseEnter={(e) => { const r = pz.svgRef.current?.getBoundingClientRect(); if (r) setHoverInfo({ x: e.clientX - r.left, y: e.clientY - r.top, content: `${agv.id} | ${agv.status} | ${agv.battery}%` }); }}
             onMouseLeave={() => setHoverInfo(null)}
           >
@@ -461,12 +463,14 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
               </>
             )}
             <rect x={agv.is_crane ? -10 : -8} y={agv.is_crane ? -7 : -6} width={agv.is_crane ? 20 : 16} height={agv.is_crane ? 14 : 12} rx={agv.is_crane ? 4 : 3}
-              fill={agv.is_crane ? craneColor() : agvColor(agv.status)} stroke={selectedAgvId === agv.id ? "var(--color-accent)" : "none"} strokeWidth={selectedAgvId === agv.id ? 2 : 0}
+              fill={agv.is_crane ? craneColor() : agvColor(agv.status)}
+              stroke={(agv.is_crane ? selectedCraneId : selectedAgvId) === agv.id ? "var(--color-accent)" : "none"}
+              strokeWidth={(agv.is_crane ? selectedCraneId : selectedAgvId) === agv.id ? 2 : 0}
             />
             {agv.is_crane && (
-              <rect x={-4} y={-12} width={8} height={5} rx={1.5} fill="#7c3aed" />
+              <rect x={-4} y={-12} width={8} height={5} rx={1.5} fill="var(--crane)" />
             )}
-            <text x={0} y={1} textAnchor="middle" dominantBaseline="middle" fontSize={agv.is_crane ? 6 : 7} fill="#fff" fontFamily="var(--font-mono)" fontWeight="600">
+            <text x={0} y={1} textAnchor="middle" dominantBaseline="middle" fontSize={agv.is_crane ? 6 : 7} fill="var(--color-ink)" fontFamily="var(--font-mono)" fontWeight="600">
               {agv.id.replace("AGV-", "")}
             </text>
           </motion.g>
@@ -486,23 +490,23 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
 
       {/* Legend */}
       <div className="absolute bottom-4 left-4 flex flex-wrap gap-3 text-[10px] font-mono text-ink-soft bg-white/90 backdrop-blur px-3 py-1.5 rounded-xl border border-line shadow-sm dark:bg-slate-100/90">
-        <span><span className="inline-block w-2 h-2 rounded-full bg-[#475569] mr-1 align-middle" />Quay Crane</span>
-        <span><span className="inline-block w-2 h-2 rounded-full bg-[#a78bfa] mr-1 align-middle" />Crane Car</span>
-        <span><span className="inline-block w-2 h-2 rounded-full bg-[#10b981] mr-1 align-middle" />Charge</span>
+        <span><span className="inline-block w-2 h-2 rounded-full bg-[var(--map-node-crane)] mr-1 align-middle" />Quay Crane</span>
+        <span><span className="inline-block w-2 h-2 rounded-full bg-[var(--crane)] mr-1 align-middle" />Crane Car</span>
+        <span><span className="inline-block w-2 h-2 rounded-full bg-[var(--agv-charging)] mr-1 align-middle" />Charge</span>
         <span><span className="inline-block w-2 h-2 rounded-full bg-[var(--map-waypoint)] mr-1 align-middle" />Waypoint</span>
-        <span><span className="inline-block w-2 h-2 rounded-full bg-[#334155] mr-1 align-middle" />Disabled</span>
-        <span><span className="inline-block w-2 h-2 rounded-full bg-[#22c55e] mr-1 align-middle" />Start</span>
-        <span><span className="inline-block w-2 h-2 rounded-full bg-[#ef4444] mr-1 align-middle" />Goal</span>
+        <span><span className="inline-block w-2 h-2 rounded-full bg-[var(--agv-disabled)] mr-1 align-middle" />Disabled</span>
+        <span><span className="inline-block w-2 h-2 rounded-full bg-[var(--map-reach)] mr-1 align-middle" />Start</span>
+        <span><span className="inline-block w-2 h-2 rounded-full bg-[var(--map-unreach)] mr-1 align-middle" />Goal</span>
         <span><span className="inline-block w-3 h-0.5 bg-accent mr-1 align-middle" />A* Path</span>
         {localDijkstra && !pathsIdentical && localDijkPath.length > 1 && (
-          <span><span className="inline-block w-3 mr-1 align-middle" style={{ borderTop: "2px dashed #6b7280", height: 0 }} />Dijkstra Path</span>
+          <span><span className="inline-block w-3 mr-1 align-middle" style={{ borderTop: "2px dashed var(--map-segment)", height: 0 }} />Dijkstra Path</span>
         )}
         <span><span className="inline-block w-3 mr-1 align-middle" style={{ borderTop: "1.5px dashed var(--map-route)", height: 0 }} />AGV Route</span>
-        <span><span className="inline-block w-4 h-1 rounded-full mr-1 align-middle" style={{ background: "linear-gradient(90deg, hsl(236 72% 62%), hsl(302 72% 62%))" }} />Speed</span>
+        <span><span className="inline-block w-4 h-1 rounded-full mr-1 align-middle" style={{ background: "var(--map-speed-gradient, linear-gradient(90deg, hsl(236 72% 62%), hsl(302 72% 62%)))" }} />Speed</span>
       </div>
 
       {/* A* Popup — always rendered, folds open/closed */}
-      <div className={`absolute top-12 left-3 z-40 w-[280px] bg-white border border-line rounded-2xl shadow-xl transition-all duration-200 overflow-hidden dark:bg-slate-100 ${astroPopupOpen ? "opacity-100" : "opacity-0 pointer-events-none max-h-0 border-transparent"}`}
+      <div className={`absolute top-12 left-3 z-40 w-[280px] glass-panel bg-white border border-line rounded-2xl shadow-xl transition-all duration-200 overflow-hidden dark:bg-slate-100 ${astroPopupOpen ? "opacity-100" : "opacity-0 pointer-events-none max-h-0 border-transparent"}`}
         onClick={(e) => e.stopPropagation()}>
         <div className="p-3">
           <div className="flex items-center justify-between mb-2">

@@ -12,7 +12,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -31,6 +31,7 @@ from .scenarios import (
     validate_spec,
 )
 from .tasks import TaskPriority
+from .agv import AGVStatus
 
 
 # ---------------------------------------------------------------------------
@@ -61,7 +62,7 @@ def graph_signature(graph: dict) -> tuple:
 async def broadcast(data: dict) -> None:
     text = json.dumps(data, default=str)
     stale: list[WebSocket] = []
-    for ws in connected_clients:
+    for ws in list(connected_clients):
         try:
             await ws.send_text(text)
         except Exception:
@@ -81,6 +82,8 @@ def get_sim_state() -> dict:
         "spec": active_spec,
         "speed": simulation_speed,
         "engine_version": ENGINE_VERSION,
+        "container_counts": simulation.container_counts(),
+        "fleet": get_fleet_state(),
     }
 
 
@@ -110,6 +113,7 @@ async def simulation_loop() -> None:
                 "events": list(simulation.event_log)[-20:],
                 "kpis": simulation.kpis(),
                 "sim_time": round(simulation.sim_time, 1),
+                "container_counts": simulation.container_counts(),
             }
 
             # Tasks: send pending + active every tick; completed list only
@@ -274,7 +278,11 @@ def get_graph():
 
 @app.get("/api/fleet")
 def get_fleet():
-    return {"agvs": [a.to_dict() for a in simulation.fleet.get_all_agvs()]}
+    threshold = simulation.fleet.charge_return_threshold
+    return {
+        "agvs": [a.to_dict(threshold) for a in simulation.fleet.get_all_agvs()],
+        "battery_threshold": threshold,
+    }
 
 
 @app.get("/api/tasks")
@@ -301,6 +309,31 @@ def create_task(body: dict):
     return task.to_dict()
 
 
+def _assignment_failure_reason(simulation, task, agv_id: str) -> str:
+    """Why did assign_task_to_agv fail? Return a specific, truthful reason so
+    the Tasks page does not mislead the user with a generic 'No path found'."""
+    agv = simulation.fleet.get_agv(agv_id)
+    if agv is None:
+        return "AGV not found"
+    if agv.is_crane:
+        return "Cranes cannot run delivery tasks"
+    if agv.status in (AGVStatus.MAINTENANCE, AGVStatus.DISABLED):
+        return f"AGV is {agv.status.value} and unavailable"
+    if agv.battery <= simulation.fleet.charge_return_threshold:
+        return (f"{agv_id} battery is too low to dispatch "
+                f"({agv.battery:.0f}% ≤ {simulation.fleet.charge_return_threshold:.0f}% minimum)")
+    to_pickup = simulation.fleet.plan_path(agv_id, agv.current_node, task.pickup_node)
+    if not to_pickup or not to_pickup.path:
+        return f"No route from {agv.current_node} to pickup {task.pickup_node}"
+    to_dropoff = simulation.fleet.plan_path(agv_id, task.pickup_node, task.dropoff_node)
+    if not to_dropoff or not to_dropoff.path:
+        return f"No route from pickup {task.pickup_node} to dropoff {task.dropoff_node}"
+    full_path = to_pickup.path[:-1] + to_dropoff.path
+    trip_needed = simulation.fleet._battery_needed_for_path(agv, full_path)
+    return (f"{agv_id} battery ({agv.battery:.0f}%) cannot cover the trip "
+            f"needing {trip_needed:.0f}% (+{simulation.fleet.charging_route_battery_reserve:.0f}% reserve)")
+
+
 @app.post("/api/tasks/{task_id}/assign")
 def assign_task(task_id: str, body: dict):
     agv_id = body.get("agv_id", "")
@@ -313,7 +346,7 @@ def assign_task(task_id: str, body: dict):
 
     result = simulation.assign_task_to_agv(task_id, agv_id, "assigned")
     if not result:
-        return {"error": "No path found"}
+        return {"error": _assignment_failure_reason(simulation, task, agv_id)}
     return result
 
 
@@ -348,6 +381,37 @@ def replan_agv(agv_id: str, body: dict | None = None):
             simulation.log_event("reroute", f"{agv_id} rerouted ({result.nodes_expanded} nodes explored)", "info", agv_id)
             return {"path": result.path, "cost": result.cost, "nodes_expanded": result.nodes_expanded}
     return JSONResponse({"error": "Nothing to replan"}, status_code=409)
+
+
+@app.post("/api/crane/{crane_id}/rescue")
+def dispatch_crane(crane_id: str, body: dict):
+    """Manually command a crane to rescue a specific AGV.
+
+    Complements the automatic rescue: lets the user point a specific crane at a
+    specific disabled / weak-idle AGV. Validation (is a crane, not busy, target
+    actually needs rescue against the live charge threshold) lives in
+    FleetManager.dispatch_crane so the UI and API can never disagree.
+    """
+    agv_id = (body or {}).get("agv_id", "")
+    crane = simulation.fleet.get_agv(crane_id)
+    if crane is None:
+        return JSONResponse({"error": f"Crane {crane_id} not found"}, status_code=404)
+    if not crane.is_crane:
+        return JSONResponse({"error": f"{crane_id} is not a crane"}, status_code=400)
+    target = simulation.fleet.get_agv(agv_id)
+    if target is None:
+        return JSONResponse({"error": f"AGV {agv_id} not found"}, status_code=404)
+
+    ok, message = simulation.fleet.dispatch_crane(crane_id, agv_id)
+    if not ok:
+        return JSONResponse({"error": message}, status_code=409)
+    simulation.log_event("manual_rescue_dispatched", message, "info", crane_id)
+    return {
+        "ok": True,
+        "crane": crane.to_dict(simulation.fleet.charge_return_threshold),
+        "target": target.to_dict(simulation.fleet.charge_return_threshold),
+        "message": message,
+    }
 
 
 @app.get("/api/events")
@@ -388,7 +452,12 @@ def find_path_dijkstra(start: str, goal: str):
 
 @app.get("/api/ai/health")
 async def ai_health():
-    return {"provider": ai._get_provider_name(), "online": await ai.health()}
+    return {
+        "provider": ai._get_provider_name(),
+        "model": ai.model,
+        "configured": ai._provider_configured(),
+        "online": await ai.health(),
+    }
 
 
 @app.post("/api/ai/chat")
@@ -413,6 +482,76 @@ def prolog_status():
     }
 
 
+# Per-rule plain-language explanations for the Prolog page's rules panel —
+# keyed to the predicates actually defined in prolog_kb/dispatch.pl.
+PROLOG_RULE_DOCS = [
+    {
+        "rule": "eligible/1",
+        "title": "Who may take a task?",
+        "explains": "An AGV is eligible when it is idle, its battery is at or above the safety floor (battery_floor/1), and it has not already been handed a task this round (chosen/1).",
+    },
+    {
+        "rule": "effective_priority/2",
+        "title": "Starving tasks get louder",
+        "explains": "A task escalates one priority rank (low→normal→high→emergency, capped) for every full wait_boost_after interval it has waited. This is the anti-starvation rule.",
+    },
+    {
+        "rule": "crosses/3 + penalty/3",
+        "title": "Don't route through the jam",
+        "explains": "The backend measures how much congested area each AGV's straight corridor to a pickup crosses; the KB converts that exposure into virtual extra metres via congestion_penalty_per.",
+    },
+    {
+        "rule": "cost/3",
+        "title": "Effective assignment cost",
+        "explains": "Real distance in metres plus the congestion penalty, quantised to whole metres so near-equal distances become true ties for the next rule.",
+    },
+    {
+        "rule": "best_agv/3 + win_reason/3",
+        "title": "Pick the winner — and say why",
+        "explains": "Minimise effective cost; ties go to the healthier battery. win_reason classifies every victory as nearest, tie_break_battery, congestion_avoided or only_candidate — exactly what the UI shows.",
+    },
+    {
+        "rule": "dispatch_round/0",
+        "title": "One round, top priority first",
+        "explains": "Tasks are processed in descending effective priority (ties keep creation order), each with a full eligibility trace. chosen/1 guarantees an AGV never receives two tasks in one round.",
+    },
+]
+
+
+@app.get("/api/prolog/rules")
+def prolog_rules():
+    """Per-rule plain-language explanations + current tuning for the
+    Prolog page's knowledge-base card."""
+    return {
+        "docs": PROLOG_RULE_DOCS,
+        "tuning": dict(simulation.prolog_tuning),
+    }
+
+
+@app.get("/api/prolog/tuning")
+def get_prolog_tuning():
+    return dict(simulation.prolog_tuning)
+
+
+@app.put("/api/prolog/tuning")
+def put_prolog_tuning(body: dict):
+    """Update the dispatch KB's policy knobs. Values are clamped; they take
+    effect on the next dispatch round (each round injects them as facts)."""
+    if "wait_boost_after" in body:
+        simulation.prolog_tuning["wait_boost_after"] = max(0.0, min(300.0, float(body["wait_boost_after"])))
+    if "congestion_penalty_per" in body:
+        simulation.prolog_tuning["congestion_penalty_per"] = max(0.0, min(100.0, float(body["congestion_penalty_per"])))
+    return dict(simulation.prolog_tuning)
+
+
+@app.get("/api/prolog/history")
+def prolog_history(limit: int = 30):
+    """Recent dispatch rounds, newest first."""
+    limit = max(1, min(int(limit), 100))
+    history = list(getattr(simulation, "prolog_history", []))[-limit:]
+    return {"history": history[::-1]}
+
+
 @app.get("/api/settings")
 def get_settings():
     return {
@@ -435,8 +574,8 @@ def update_settings(body: dict):
             simulation.anomaly_detector.stuck_threshold_s = stuck
         if "simulation_speed" in body:
             # 0 is allowed — it's how the UI's global pause button freezes the
-            # tick loop (dt * 0 = no advancement). Everything else clamps to 0.25–5.
-            simulation_speed = max(0.0, min(5.0, float(body["simulation_speed"])))
+            # tick loop (dt * 0 = no advancement). Everything else clamps to 0.25–10.
+            simulation_speed = max(0.0, min(10.0, float(body["simulation_speed"])))
     except (TypeError, ValueError) as exc:
         return JSONResponse({"error": f"Invalid settings value: {exc}"}, status_code=400)
     return {"status": "ok"}

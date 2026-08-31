@@ -48,6 +48,7 @@ class Task:
     assigned_agv: Optional[str] = None
     created_at: float = 0.0
     completed_at: Optional[float] = None
+    container_id: Optional[str] = None
 
     def to_dict(self) -> dict:
         return {
@@ -59,6 +60,7 @@ class Task:
             "assigned_agv": self.assigned_agv,
             "created_at": self.created_at,
             "completed_at": self.completed_at,
+            "container_id": self.container_id,
         }
 
 
@@ -73,6 +75,7 @@ class TaskManager:
         pickup_node: str,
         dropoff_node: str,
         priority: TaskPriority = TaskPriority.NORMAL,
+        container_id: Optional[str] = None,
     ) -> Task:
         self._counter += 1
         task = Task(
@@ -81,6 +84,7 @@ class TaskManager:
             dropoff_node=dropoff_node,
             priority=priority,
             created_at=self.clock(),
+            container_id=container_id,
         )
         self.tasks[task.id] = task
         return task

@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Optional
 
-from .graph import PortGraph, SearchResult
+from .graph import PortGraph, Node, SearchResult
 
 
 class AGVStatus(str, Enum):
@@ -31,6 +31,8 @@ class AGV:
     current_task_id: Optional[str] = None
     path: list[str] = field(default_factory=list)
     path_index: int = 0
+    pickup_path_index: int = -1
+    loaded: bool = False
     priority: int = 1
     charge_target: str = ""
     is_crane: bool = False
@@ -38,6 +40,10 @@ class AGV:
     towing_agv_id: str = ""
     _stalled_since: Optional[float] = None
     _waiting_notified: bool = False
+    _last_replan_s: float = -1e12
+    # Crane-only: after a failed rescue (no reachable charging station) the crane
+    # backs off for a while instead of hot-looping dispatch->fail every tick.
+    _rescue_backoff_until: float = -1e12
 
     def charging_state(self) -> str:
         if self.status == AGVStatus.CHARGING:
@@ -46,7 +52,11 @@ class AGV:
             return "routing_to_station"
         return "not_charging"
 
-    def to_dict(self) -> dict:
+    def to_dict(self, rescuable_threshold: Optional[float] = None) -> dict:
+        rescuable = bool(rescuable_threshold is not None) and (
+            self.status == AGVStatus.DISABLED
+            or (self.status == AGVStatus.IDLE and self.battery <= rescuable_threshold)
+        )
         return {
             "id": self.id,
             "x": round(self.x, 1),
@@ -64,7 +74,10 @@ class AGV:
             "current_task_id": self.current_task_id,
             "path": self.path,
             "path_index": self.path_index,
+            "pickup_path_index": self.pickup_path_index,
+            "loaded": self.loaded,
             "priority": self.priority,
+            "rescuable": rescuable,
         }
 
 
@@ -73,11 +86,11 @@ class FleetManager:
         self,
         graph: PortGraph,
         *,
-        agv_count: int = 8,
+        agv_count: int = 12,
         crane_count: int = 2,
         battery_threshold: float = 35.0,
         charge_rate: float = 8.0,
-        battery_drain_rate: float = 0.25,
+        battery_drain_rate: float = 0.15,
         agv_speed: float = 2.0,
         search_algorithm: str = "astar",
         enabled_charging_stations: Optional[list[str]] = None,
@@ -201,7 +214,7 @@ class FleetManager:
         self.update_congestion()
         return self._search(start_node, end_node, agv_id, agv.speed)
 
-    def assign_task(self, agv_id: str, task_id: str, pickup_node: str, dropoff_node: str) -> Optional[SearchResult]:
+    def assign_task(self, agv_id: str, task_id: str, pickup_node: str, dropoff_node: str, enforce_battery: bool = True) -> Optional[SearchResult]:
         agv = self.agvs.get(agv_id)
         if (
             agv is None
@@ -223,11 +236,38 @@ class FleetManager:
         full_path = to_pickup.path[:-1] + to_dropoff.path
         combined_cost = to_pickup.cost + to_dropoff.cost
 
+        # Battery-affordability guard: don't dispatch an AGV that cannot even
+        # complete the trip. This is a coarse pre-flight check only — it does NOT
+        # demand the AGV also have enough left to drive home from the dropoff.
+        # Requiring trip + return-to-charger is too strict: idle AGVs that can
+        # clearly do the work get rejected as "unavailable" at the tail of a
+        # move, even though the runtime low-battery pause routes the AGV to a
+        # charger (or a crane rescues it) once it runs low. AGVs pass through
+        # one another now, so a low-battery AGV can never become a roadblock.
+        #
+        # A user explicitly picking an AGV from the Tasks page has opted in to
+        # whatever that AGV can physically do. Many delivery legs are genuinely
+        # expensive (40-75% battery); blocking those finite, user-chosen
+        # assignments that can't afford the full trip keeps returning a
+        # misleading "No valid path or AGV available" for plainly idle AGVs.
+        # The hard floor above (battery <= charge_return_threshold) still stops
+        # a dead AGV, and the runtime low-battery pause + crane rescue recover
+        # an AGV that runs dry mid-trip. So skip the affordability check on the
+        # manual (source="assigned") path only.
+        if enforce_battery:
+            trip_needed = self._battery_needed_for_path(agv, full_path)
+            # _battery_needed_for_path already includes the charging reserve, so
+            # a single compare keeps every affordability check consistent.
+            if agv.battery < trip_needed:
+                return None
+
         agv.status = AGVStatus.EN_ROUTE
         agv.current_task_id = task_id
         agv._stalled_since = None
         agv.path = full_path
         agv.path_index = 0
+        agv.pickup_path_index = len(to_pickup.path) - 1
+        agv.loaded = False
         self._snap_to_current_node(agv)
         agv.destination = dropoff_node
         agv.charge_target = ""
@@ -241,6 +281,91 @@ class FleetManager:
             steps=to_pickup.steps + to_dropoff.steps,
             algorithm="A*" if self.search_algorithm == "astar" else "Dijkstra",
         )
+
+    def full_trip_battery_cost(self, agv_id: str, pickup_node: str, dropoff_node: str) -> Optional[float]:
+        """Battery needed for the full current→pickup→dropoff trip, or None when
+        this AGV could not be dispatched (crane/status/battery floor or no
+        reachable path). Mirrors the affordability leg of ``assign_task``
+        WITHOUT mutating the AGV. ``can_afford_task`` is just this value against
+        the AGV's battery.
+        """
+        agv = self.agvs.get(agv_id)
+        if (
+            agv is None
+            or agv.is_crane
+            or agv.status in (AGVStatus.MAINTENANCE, AGVStatus.DISABLED)
+            or agv.battery <= self.charge_return_threshold
+        ):
+            return None
+        to_pickup = self.plan_path(agv_id, agv.current_node, pickup_node)
+        if not to_pickup or not to_pickup.path:
+            return None
+        to_dropoff = self.plan_path(agv_id, pickup_node, dropoff_node)
+        if not to_dropoff or not to_dropoff.path:
+            return None
+        full_path = to_pickup.path[:-1] + to_dropoff.path
+        return self._battery_needed_for_path(agv, full_path)
+
+    def can_afford_task(self, agv_id: str, pickup_node: str, dropoff_node: str) -> bool:
+        """Whether this AGV could be dispatched on the given pickup→dropoff trip.
+
+        Mirrors the affordability leg of ``assign_task`` (reachable path both
+        ways AND enough battery to cover the full trip + reserve) WITHOUT
+        mutating the AGV. Used to decide whether an idle AGV is genuinely
+        workable or is sitting in the "too weak to work, too weak to charge"
+        dead-zone. The manual-dispatch relaxation (enforce_battery=False) does
+        NOT apply here: weak AGVs shouldn't be considered "capable" just because
+        a user could force-assign them.
+        """
+        needed = self.full_trip_battery_cost(agv_id, pickup_node, dropoff_node)
+        if needed is None:
+            return False
+        agv = self.agvs[agv_id]
+        return agv.battery >= needed
+
+    def is_rescuable(self, target: AGV) -> bool:
+        """Whether an AGV qualifies for a crane tow right now.
+
+        Mirrors the ``rescuable`` flag exposed in ``AGV.to_dict`` and always
+        reads the live (adjustable) charge threshold, so it can never drift
+        from what the UI shows.
+        """
+        return target.status == AGVStatus.DISABLED or (
+            target.status == AGVStatus.IDLE and target.battery <= self.charge_return_threshold
+        )
+
+    def dispatch_crane(self, crane_id: str, target_id: str) -> tuple[bool, str]:
+        """Manually command a crane to rescue a specific AGV.
+
+        Reuses the same approach->hook->tow state machine as the automatic
+        rescue: set the crane's tow_target, path to the target, and let
+        ``_tick_crane`` take over from there. Returns (ok, message).
+        """
+        crane = self.agvs.get(crane_id)
+        target = self.agvs.get(target_id)
+        if crane is None or not crane.is_crane:
+            return False, f"{crane_id} is not a crane"
+        if target is None or target.is_crane:
+            return False, f"{target_id} is not a towable AGV"
+        if crane.tow_target_id or crane.towing_agv_id:
+            return False, f"{crane.id} is already towing/dispatched"
+        if not self.is_rescuable(target):
+            return (
+                False,
+                f"{target.id} ({target.status.value}, {target.battery:.0f}%) is not in need of a crane "
+                f"(only disabled or idle at/below the {self.charge_return_threshold:.0f}% charge threshold)",
+            )
+        path = self.plan_path(crane_id, crane.current_node, target.current_node)
+        if not path or not path.path:
+            return False, f"No route from {crane.id} to {target.id}"
+        crane.tow_target_id = target.id
+        crane.path = path.path
+        crane.path_index = 0
+        crane.destination = target.current_node
+        crane.status = AGVStatus.EN_ROUTE
+        crane._rescue_backoff_until = -1e12
+        self._reserve_path(crane_id, path.path)
+        return True, f"{crane.id} dispatched to rescue {target.id} at {target.current_node}"
 
     def charging_stations(self) -> list[str]:
         stations = [node.id for node in self.graph.nodes.values() if node.node_type == "charging"]
@@ -519,9 +644,16 @@ class FleetManager:
                     return events
                 tow_path = self._nearest_charging_path(crane, target.current_node)
                 if tow_path is None:
+                    # No charging station is reachable from where the disabled
+                    # AGV is stuck. Release the crane but back off for a while so
+                    # it doesn't hot-loop dispatch->fail every single tick (which
+                    # spams thousands of events and fills the log). Retry after
+                    # the backoff — the yard may clear and a route may open up.
+                    crane._rescue_backoff_until = self.sim_time + 30.0
+                    crane._waiting_notified = False
                     events.append({
                         "type": "rescue_failed",
-                        "message": f"{crane.id} cannot reach a charging station from {target.current_node}",
+                        "message": f"{crane.id} cannot reach a charging station from {target.current_node} — will retry",
                         "severity": "warning",
                         "agv_id": crane.id,
                     })
@@ -541,6 +673,11 @@ class FleetManager:
                 })
             else:
                 self._advance_crane(crane, dt)
+            return events
+
+        # Don't re-dispatch immediately after a failed-rescue backoff; otherwise
+        # an unreachable target makes the crane loop dispatch->fail every tick.
+        if self.sim_time < crane._rescue_backoff_until:
             return events
 
         claimed = {
@@ -648,19 +785,42 @@ class FleetManager:
                                 "charging_station_destination": agv.charge_target,
                             })
                         else:
-                            agv.status = AGVStatus.DISABLED
-                            agv._stalled_since = self.sim_time
-                            events.append({
-                                "type": "task_paused_low_battery",
-                                "message": (
-                                    f"{agv.id} battery at {agv.battery:.1f}% — paused {paused_task_id}, "
-                                    "no reachable charging station — disabled, awaiting crane rescue"
-                                ),
-                                "severity": "critical",
-                                "agv_id": agv.id,
-                                "task_id": paused_task_id,
-                                "charging_station_destination": "",
-                            })
+                            if not self.free_charging_stations():
+                                # All charging bays are busy, not a hardware
+                                # failure. The task is already paused and the
+                                # path cleared, so park the AGV as idle (no
+                                # battery drain) and let the idle branch wait
+                                # for a bay instead of disabling it.
+                                agv.status = AGVStatus.IDLE
+                                agv.current_task_id = None
+                                agv.path = []
+                                agv.path_index = 0
+                                agv.destination = ""
+                                events.append({
+                                    "type": "task_paused_low_battery",
+                                    "message": (
+                                        f"{agv.id} battery at {agv.battery:.1f}% — paused {paused_task_id}, "
+                                        "waiting for a free charging bay"
+                                    ),
+                                    "severity": "warning",
+                                    "agv_id": agv.id,
+                                    "task_id": paused_task_id,
+                                    "charging_station_destination": "",
+                                })
+                            else:
+                                agv.status = AGVStatus.DISABLED
+                                agv._stalled_since = self.sim_time
+                                events.append({
+                                    "type": "task_paused_low_battery",
+                                    "message": (
+                                        f"{agv.id} battery at {agv.battery:.1f}% — paused {paused_task_id}, "
+                                        "no reachable charging station — disabled, awaiting crane rescue"
+                                    ),
+                                    "severity": "critical",
+                                    "agv_id": agv.id,
+                                    "task_id": paused_task_id,
+                                    "charging_station_destination": "",
+                                })
                         continue
 
                 agv.battery = max(0.0, agv.battery - (self.battery_drain_rate_per_sec * dt))
@@ -677,18 +837,30 @@ class FleetManager:
                     dist = math.sqrt(dx * dx + dy * dy)
                     step = agv.speed * self.pixels_per_sec * dt
 
-                    if dist <= step and target_node_id in self._occupied_nodes(except_id=agv.id):
-                        # Queueing hold: next node is occupied, wait in place.
-                        if agv._stalled_since is None:
-                            agv._stalled_since = self.sim_time
-                        continue
-
+                    # AGVs pass through one another: a mover always advances into
+                    # its next node regardless of occupancy. One-way lanes make
+                    # this safe by construction (co-travel is same-direction only),
+                    # and it removes the queueing-hold that collapsed single-file
+                    # convoys into deadlocks at high fleet counts. A mover even
+                    # passes through a DISABLED AGV's node, so a stranded AGV can
+                    # never sever the circulation loop.
                     if dist <= step:
                         agv._stalled_since = None
                         agv.x = target.x
                         agv.y = target.y
                         agv.current_node = target_node_id
                         agv.path_index += 1
+
+                        if agv.path_index == agv.pickup_path_index and not agv.loaded and agv.current_task_id:
+                            agv.loaded = True
+                            events.append({
+                                "type": "container_loaded",
+                                "message": f"{agv.id} loaded container at {agv.current_node}",
+                                "severity": "info",
+                                "agv_id": agv.id,
+                                "node": agv.current_node,
+                                "task_id": agv.current_task_id,
+                            })
 
                         if agv.path_index >= len(agv.path) - 1:
                             if agv.charge_target:
@@ -700,6 +872,16 @@ class FleetManager:
                                     "agv_id": agv.id,
                                 })
                             else:
+                                if agv.loaded:
+                                    agv.loaded = False
+                                    events.append({
+                                        "type": "container_dropped",
+                                        "message": f"{agv.id} dropped container at {agv.destination}",
+                                        "severity": "info",
+                                        "agv_id": agv.id,
+                                        "node": agv.destination,
+                                        "task_id": agv.current_task_id or "",
+                                    })
                                 events.append({
                                     "type": "task_complete",
                                     "message": f"{agv.id} arrived at {agv.destination}",
@@ -739,6 +921,16 @@ class FleetManager:
                     events.append({
                         "type": "alert",
                         "message": f"{agv.id} routing to {agv.charge_target} (battery {agv.battery:.1f}%)",
+                        "severity": "warning",
+                        "agv_id": agv.id,
+                    })
+                elif not self.free_charging_stations():
+                    # Every charging bay is busy — this isn't a hardware failure,
+                    # just a full queue. An idle AGV drains nothing, so wait (and
+                    # retry next tick) for a bay to free up instead of disabling.
+                    events.append({
+                        "type": "alert",
+                        "message": f"{agv.id} battery at {agv.battery:.1f}% — waiting for a free charging bay",
                         "severity": "warning",
                         "agv_id": agv.id,
                     })

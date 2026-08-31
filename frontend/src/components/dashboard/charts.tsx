@@ -46,7 +46,7 @@ export function Donut({
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center">
         <span className="text-xl font-bold text-ink">{label ?? `${Math.round(pct)}%`}</span>
-        {sub && <span className="text-[9px] font-mono uppercase tracking-wide text-ink-faint">{sub}</span>}
+        {sub && <span className="text-[11px] font-mono uppercase tracking-wide text-ink-faint">{sub}</span>}
       </div>
     </div>
   );
@@ -94,7 +94,7 @@ export function Gauge({
       </svg>
       <div className="absolute bottom-0 w-full text-center">
         <span className="text-lg font-bold text-ink">{Math.round(pct)}%</span>
-        {label && <div className="text-[9px] font-mono uppercase tracking-wide text-ink-faint">{label}</div>}
+        {label && <div className="text-[11px] font-mono uppercase tracking-wide text-ink-faint">{label}</div>}
       </div>
     </div>
   );
@@ -172,7 +172,7 @@ export function AreaChart({
         style={{ left: `${leftPct}%`, top: `${topPct}%`, transform: "translate(-50%,-50%)", background: stroke }}
       />
       <span
-        className={`absolute text-[9px] font-mono font-bold text-ink tabular-nums whitespace-nowrap ${
+        className={`absolute text-[11px] font-dot font-bold text-ink tabular-nums whitespace-nowrap ${
           labelRight ? "text-right" : ""
         }`}
         style={{
@@ -203,7 +203,7 @@ export function Bars({ data, height = 96 }: { data: { label: string; value: numb
               {/* Value rides the bar top so no hover is needed to read counts. */}
               {d.value > 0 && (
                 <span
-                  className="absolute left-0 right-0 text-center text-[9px] font-mono font-semibold text-ink tabular-nums"
+                  className="absolute left-0 right-0 text-center text-[11px] font-dot font-semibold text-ink tabular-nums"
                   style={{ bottom: `calc(${pct}% + 3px)` }}
                 >
                   {d.value}
@@ -216,7 +216,7 @@ export function Bars({ data, height = 96 }: { data: { label: string; value: numb
                 transition={{ type: "spring", stiffness: 80, damping: 16 }}
               />
             </div>
-            <span className="mt-1 text-[9px] font-mono text-ink-faint truncate w-full text-center">{d.label}</span>
+            <span className="mt-1 text-[11px] font-mono text-ink-faint truncate w-full text-center">{d.label}</span>
           </div>
         );
       })}

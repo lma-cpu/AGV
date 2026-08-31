@@ -10,8 +10,14 @@ from dataclasses import dataclass
 from typing import Optional
 
 # Space-time reservation: a node reserved by another AGV within MARGIN seconds of
-# our arrival gets this penalty. Large but soft so a path always exists.
-RESERVATION_PENALTY = 10000.0
+# our arrival gets this penalty. Soft so a path always exists — but only a
+# few edge-lengths' worth. A huge penalty (like 10000 vs typical path costs of
+# 100–2000) forced a single conflict to be "avoided at any cost", sending AGVs
+# on wild counter-lane loops, draining battery and herding everyone onto the
+# same congested lanes. Real mutual-exclusion is enforced at movement time by
+# the queueing hold in FleetManager.tick, so routing only needs a mild shove to
+# spread AGVs, not a hard veto.
+RESERVATION_PENALTY = 500.0
 RESERVATION_MARGIN_S = 6.0
 
 
@@ -163,10 +169,11 @@ class PortGraph:
         now: float = 0.0,
         px_speed: float = 6.0,
         reservation_margin_s: float = RESERVATION_MARGIN_S,
+        blocked: Optional[set[str]] = None,
     ) -> SearchResult:
         return self._search_core(
             start, goal, reservation_table, reserved_by, now, px_speed,
-            reservation_margin_s, heuristic=self._heuristic,
+            reservation_margin_s, heuristic=self._heuristic, blocked=blocked,
         )
 
     def dijkstra(
@@ -178,10 +185,11 @@ class PortGraph:
         now: float = 0.0,
         px_speed: float = 6.0,
         reservation_margin_s: float = RESERVATION_MARGIN_S,
+        blocked: Optional[set[str]] = None,
     ) -> SearchResult:
         return self._search_core(
             start, goal, reservation_table, reserved_by, now, px_speed,
-            reservation_margin_s, heuristic=None,
+            reservation_margin_s, heuristic=None, blocked=blocked,
         )
 
     def _search_core(
@@ -194,6 +202,7 @@ class PortGraph:
         px_speed: float,
         reservation_margin_s: float,
         heuristic: Optional[callable] = None,
+        blocked: Optional[set[str]] = None,
     ) -> SearchResult:
         algo_name = "A*" if heuristic else "Dijkstra"
         steps: list[SearchStep] = []
@@ -230,6 +239,8 @@ class PortGraph:
 
             for neighbor in self.adjacency.get(current, []):
                 if neighbor in closed:
+                    continue
+                if blocked and neighbor in blocked:
                     continue
                 edge = self.get_edge(current, neighbor)
                 if edge is None:

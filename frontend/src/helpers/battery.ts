@@ -1,16 +1,21 @@
 import type { AGV } from "../types";
 
-/** Shared low-battery floor so every view agrees on what "low" means. */
-export const DEFAULT_LOW_BATTERY_THRESHOLD = 25;
+/**
+ * Default charge/dispatch threshold, matching the backend's default
+ * charge_return_threshold (scenarios.py battery_threshold default 35.0).
+ * Used only as a fallback before the live value arrives over the websocket —
+ * the live batteryThreshold from the store is the source of truth.
+ */
+export const DEFAULT_LOW_BATTERY_THRESHOLD = 35;
 
 export function batteryColor(level: number): string {
   if (level > 50) {
-    return "#16a34a";
+    return "var(--battery-ok)";
   }
   if (level >= 20) {
-    return "#f59e0b";
+    return "var(--battery-low)";
   }
-  return "#dc2626";
+  return "var(--battery-crit)";
 }
 
 export function isChargingOrRouting(agv: AGV): boolean {

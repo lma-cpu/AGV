@@ -12,3 +12,7 @@ rag_data/
 
 # What-if planner SQLite store (regenerable runtime state)
 backend/scenario_data/
+
+# Local tooling / agent scratch (not part of the project)
+.kilo/
+Big pickle_opencode_document.md
