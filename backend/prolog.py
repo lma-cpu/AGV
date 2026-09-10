@@ -1,8 +1,8 @@
 """Bridge between the live simulation and the SWI-Prolog dispatch KB.
 
 The decision itself happens in Prolog (see prolog_kb/dispatch.pl): the
-backend injects current fleet facts (AGV status/battery/node, pending tasks
-with their age, road-network distances to each pickup, congested "hot"
+backend injects current fleet facts (AGV status/battery/node, pending tasks,
+road-network distances to each pickup, congested "hot"
 nodes) and asks SWI-Prolog to run `dispatch_round/0`. The KB prints one JSON
 document (trace rows + decisions) between JSON_BEGIN/JSON_END markers; this
 module parses it structurally. Every decision carries the grounded rule
@@ -58,9 +58,7 @@ def _build_program(
     pending_tasks: list,
     graph,
     battery_threshold: float,
-    sim_time: float = 0.0,
     hot_nodes: Optional[dict] = None,
-    wait_boost_after_s: Optional[float] = None,
     congestion_penalty_per_m: Optional[float] = None,
     distances: Optional[dict] = None,
 ) -> str:
@@ -73,21 +71,15 @@ def _build_program(
     status so the KB's eligibility trace can show why busy/low AGVs are
     skipped.
 
-    sim_time enables wait-time priority escalation (task age is a fact);
     hot_nodes maps node id -> congestion level for the corridor penalty rule;
     distances maps (agv_id, pickup_node) -> road-network metres for idle AGVs
-    (missing pairs fall back to a straight-line estimate); the two tuning
-    values retract the KB's default knobs and assert the tuned ones.
+    (missing pairs fall back to a straight-line estimate); the tuning value
+    retracts the KB's default knob and asserts the tuned one.
     """
     lines = [f"/* HarborFlow dispatch facts @ {time.time():.0f} */"]
     lines.append(f"battery_floor({battery_threshold:.1f}).")
 
-    # Tuned KB knobs override the static defaults in dispatch.pl.
-    if wait_boost_after_s is not None:
-        lines.append(
-            f":- retractall(wait_boost_after(_)), "
-            f"asserta(wait_boost_after({float(wait_boost_after_s):.1f}))."
-        )
+    # Tuned KB knob overrides the static default in dispatch.pl.
     if congestion_penalty_per_m is not None:
         lines.append(
             f":- retractall(congestion_penalty_per(_)), "
@@ -116,11 +108,9 @@ def _build_program(
     cross_lines: list[str] = []
     for task in pending_tasks:
         priority = _priority_int(task.priority)
-        created = float(getattr(task, "created_at", 0.0) or 0.0)
-        age = max(0.0, sim_time - created)
         task_lines.append(
             f"task({_quote(task.id)}, {_quote(task.pickup_node)}, "
-            f"{_quote(task.dropoff_node)}, {priority}, {age:.1f})."
+            f"{_quote(task.dropoff_node)}, {priority})."
         )
         pickup = graph.nodes.get(task.pickup_node)
         if pickup is None or not agvs:
@@ -181,10 +171,8 @@ def dispatch(
     pending_tasks: list,
     graph,
     battery_threshold: float,
-    sim_time: float = 0.0,
     hot_nodes: Optional[dict] = None,
     source: str = "dispatch",
-    wait_boost_after_s: Optional[float] = None,
     congestion_penalty_per_m: Optional[float] = None,
     distances: Optional[dict] = None,
 ) -> dict:
@@ -194,13 +182,12 @@ def dispatch(
         agvs: all non-crane AGVs (any status), so the KB can see why busy or
             low-battery AGVs are excluded.
         pending_tasks: tasks awaiting dispatch.
-        sim_time: current sim clock — enables wait-time priority escalation.
         hot_nodes: node id -> congestion level; drives the KB's congestion
             penalty rule.
         source: who asked for this round ("dispatch" or "reassignment") —
             surfaced in the UI trace so recovery rounds are visible.
-        wait_boost_after_s / congestion_penalty_per_m: tuned KB knob values;
-            None leaves the dispatch.pl defaults in place.
+        congestion_penalty_per_m: tuned KB knob value; None leaves the
+            dispatch.pl default in place.
         distances: optional {(agv_id, pickup_node): metres} of real
             road-network path lengths (see Simulation._dispatch_distances);
             missing pairs degrade to straight-line estimates.
@@ -211,8 +198,7 @@ def dispatch(
 
     decisions entries:
         {"task_id", "agv_id", "source", "battery", "node", "distance"?,
-         "effective_cost", "pickup", "priority" (effective),
-         "base_priority" (when boosted), "why"}
+         "effective_cost", "pickup", "priority", "why"}
     trace.candidates entries:
         {"task_id", "agv_id", "battery", "status", "distance"}
     trace.rejected entries:
@@ -244,9 +230,7 @@ def dispatch(
                 pending_tasks,
                 graph,
                 battery_threshold,
-                sim_time,
                 hot_nodes,
-                wait_boost_after_s,
                 congestion_penalty_per_m,
                 distances,
             )

@@ -132,6 +132,11 @@ class Simulation:
         self._tick_count = 0
         self._rr_index = 0
 
+        # Per-node task counter used to keep auto-generated tasks spread
+        # evenly across the candidate nodes (staging faces, QCs, boundaries)
+        # instead of piling onto whichever is cheapest/nearest each time.
+        self._node_task_counts: dict[str, int] = {}
+
         # Discrete-container ledger — the single source of truth for stock and
         # directed throughput. Node->type map lets it classify storage areas.
         self.ledger = ContainerLedger({node_id: n.node_type for node_id, n in self.graph.nodes.items()})
@@ -148,7 +153,7 @@ class Simulation:
         self._prolog_last: Optional[dict] = None
         # Tuned KB knobs — runtime-adjustable via /api/prolog/tuning and
         # injected as overriding facts each round. Defaults mirror dispatch.pl.
-        self.prolog_tuning = {"wait_boost_after": 45.0, "congestion_penalty_per": 12.0}
+        self.prolog_tuning = {"congestion_penalty_per": 12.0}
         # Rolling record of recent dispatch rounds for /api/prolog/history
         # (newest appended last; includes failed/no-op rounds).
         self.prolog_history: deque = deque(maxlen=30)
@@ -215,8 +220,30 @@ class Simulation:
         """Create a move task bound to ``container_id`` and count it."""
         task = self.task_mgr.create_task(pickup, dropoff, TaskPriority.NORMAL, container_id=container_id)
         self._tasks_created += 1
+        self._node_task_counts[pickup] = self._node_task_counts.get(pickup, 0) + 1
+        self._node_task_counts[dropoff] = self._node_task_counts.get(dropoff, 0) + 1
         self.log_event("task_created", f"New task {task.id}: {pickup} → {dropoff} ({label})", "info")
         return task
+
+    def _pick_balanced(self, candidates: list[str], prefer: Optional[set[str]] = None) -> str:
+        """Pick one of ``candidates`` so usage stays evenly spread.
+
+        Bias selection toward the least-used candidate(s) (lowest per-node task
+        count), breaking ties toward the smaller id for determinism. ``prefer``
+        optionally marks a candidate group that should win over the rest when
+        its members are equally under-used (e.g. prefer the Yard over block
+        faces on a picked draw).
+        """
+        if not candidates:
+            raise ValueError("cannot pick from an empty candidate list")
+        counts = {n: self._node_task_counts.get(n, 0) for n in candidates}
+        min_count = min(counts.values())
+        least_used = [n for n, c in counts.items() if c == min_count]
+        if prefer:
+            if not prefer & set(candidates):
+                return sorted(least_used)[0]
+            return sorted(least_used, key=lambda n: (n not in prefer, n))[0]
+        return sorted(least_used)[0]
 
     def _leg_battery_cost(self, node_a: str, node_b: str) -> Optional[float]:
         """Battery % a fresh AGV needs for one leg node_a → node_b, or None when
@@ -241,9 +268,11 @@ class Simulation:
 
         Only candidates that are single-charge-feasible from ``origin`` AND keep
         the follow-up delivery leg (import→Gate, export→nearest feasible QC)
-        feasible are considered; the cheapest (leg1 + leg2) wins so staging
-        never strands the port at hop 2. Yard beats blocks on ties so long-haul
-        staging keeps block faces free. Returns None when no candidate works.
+        feasible are considered, so staging never strands the port at hop 2.
+        Among the feasible candidates the least-used one is chosen, keeping
+        tasks spread evenly across the Yard and block faces.  With probability
+        ``yard_staging_p`` the Yard wins the tie so it stays in the mix.
+        Returns None when no candidate works.
         """
         def _deliver_cost(dest: str) -> Optional[float]:
             if kind == "import":
@@ -254,26 +283,27 @@ class Simulation:
             # The deliver hop uses the same nearest-feasible-QC rule.
             return min(self._leg_battery_cost(dest, qc) for qc in qcs)
 
+        prefer_yard = self.rng.random() < self.yard_staging_p
         candidates = [YARD_NODE] + list(BLOCK_ENTRY_NODES)
-        viable: list[tuple[float, float, str]] = []  # (leg1+leg2, leg1, dest)
-        one_leg: list[tuple[float, str]] = []        # (leg1, dest)
 
-        def _rank(dest: str) -> tuple:
-            return (0 if dest == YARD_NODE else 1, dest)
+        viable: list[str] = []
+        one_leg: list[str] = []
 
         for dest in candidates:
             leg1 = self._leg_battery_cost(origin, dest)
             if not self._feasible(leg1):
                 continue
-            one_leg.append((leg1, dest))
+            one_leg.append(dest)
             leg2 = _deliver_cost(dest)
             if leg2 is None or not self._feasible(leg2):
                 continue
-            viable.append((leg1 + leg2, leg1, dest))
+            viable.append(dest)
+        # Prefer destinations that sustain the full two-hop pipeline, but never
+        # strand a container that only a one-leg move is affordable for.
         if viable:
-            return min(viable, key=lambda t: (t[0], _rank(t[2])))[2]
+            return self._pick_balanced(viable, prefer={YARD_NODE} if prefer_yard else None)
         if one_leg:
-            return min(one_leg, key=lambda t: (t[0], _rank(t[1])))[1]
+            return self._pick_balanced(one_leg, prefer={YARD_NODE} if prefer_yard else None)
         return None
 
     def _spawn_new_arrival(self) -> Optional[Container]:
@@ -325,7 +355,7 @@ class Simulation:
                 qcs = [qc for qc in QC_NODES if self._feasible(self._leg_battery_cost(node, qc))]
                 if not qcs:
                     return self._skip_infeasible(c, "export to quay")
-                dest = min(qcs, key=lambda qc: self._leg_battery_cost(node, qc))
+                dest = self._pick_balanced(qcs)
                 self._create_task(c.id, node, dest, "export to quay")
                 return True
         return False
@@ -404,26 +434,44 @@ class Simulation:
             # right away; when that hop isn't affordable it simply stays in_port
             # with no task and _stage_next_hops retries it on a later tick.
 
+    @staticmethod
+    def _classify_move(pickup: str, dropoff: str) -> tuple[str, str]:
+        """Classify a pickup→dropoff move into a container kind (import/export)
+        and a descriptive label for the event log / task list."""
+        if pickup in QC_NODES and dropoff in BLOCK_ENTRY_NODES + [YARD_NODE]:
+            return "import", "import staging"
+        if pickup in BLOCK_ENTRY_NODES + [YARD_NODE] and dropoff == GATE_NODE:
+            return "import", "import to gate"
+        if pickup == GATE_NODE and dropoff in BLOCK_ENTRY_NODES + [YARD_NODE]:
+            return "export", "export staging"
+        if pickup in BLOCK_ENTRY_NODES + [YARD_NODE] and dropoff in QC_NODES:
+            return "export", "export to quay"
+        return "import", "import staging"
+
     def _create_tasks(self, pairs: list[tuple[str, str]]) -> None:
         # Explicit list mode: bind a real container to each requested move so
         # stock/throughput stay consistent with the discrete ledger.
-        def classify(pickup: str, dropoff: str):
-            if pickup in QC_NODES and dropoff in BLOCK_ENTRY_NODES + [YARD_NODE]:
-                return "import", "import staging"
-            if pickup in BLOCK_ENTRY_NODES + [YARD_NODE] and dropoff == GATE_NODE:
-                return "import", "import to gate"
-            if pickup == GATE_NODE and dropoff in BLOCK_ENTRY_NODES + [YARD_NODE]:
-                return "export", "export staging"
-            if pickup in BLOCK_ENTRY_NODES + [YARD_NODE] and dropoff in QC_NODES:
-                return "export", "export to quay"
-            return "import", "import staging"
-
         for pickup, dropoff in pairs:
             if pickup == dropoff:
                 continue
-            kind, label = classify(pickup, dropoff)
+            kind, label = self._classify_move(pickup, dropoff)
             c = self.ledger.spawn(kind, pickup)
             self._create_task(c.id, pickup, dropoff, label)
+
+    def create_manual_task(self, pickup: str, dropoff: str, priority: TaskPriority = TaskPriority.NORMAL):
+        """Create a user-requested move task bound to a real container.
+
+        Manual tasks (e.g. from the Tasks page) must be container-backed the
+        same way list-mode tasks are, otherwise the ledger never attributes
+        the pickup/dropoff — and the 3D block/quay/gate counters (driven by
+        ``node_pickups``/``node_dropoffs``) would stay frozen even though the
+        dashboard KPIs move.
+        """
+        if pickup == dropoff:
+            raise ValueError("pickup and dropoff nodes must differ")
+        kind, label = self._classify_move(pickup, dropoff)
+        c = self.ledger.spawn(kind, pickup)
+        return self._create_task(c.id, pickup, dropoff, label)
 
     def _maybe_generate_tasks(self) -> None:
         if self.task_mode != "arrival":
@@ -753,10 +801,8 @@ class Simulation:
             pending_tasks,
             self.graph,
             self.config.battery_threshold,
-            sim_time=self.sim_time,
             hot_nodes=self._hot_nodes(),
             source=kind,
-            wait_boost_after_s=self.prolog_tuning["wait_boost_after"],
             congestion_penalty_per_m=self.prolog_tuning["congestion_penalty_per"],
             distances=self._dispatch_distances(agvs, pending_tasks),
         )
@@ -836,7 +882,7 @@ class Simulation:
 
         # Recovery rounds go through the same Prolog KB as normal dispatch —
         # the requeued task is dispatched as a single-task round and the KB's
-        # rules (cost, tie-break, escalation) pick the replacement AGV,
+        # rules (cost, tie-break) pick the replacement AGV,
         # instead of the old "first idle in dict order" shortcut.
         if self.assignment_policy == "prolog":
             self._assign_via_prolog([task], kind="reassignment")

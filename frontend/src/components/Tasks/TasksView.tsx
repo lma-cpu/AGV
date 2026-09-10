@@ -51,8 +51,8 @@ export default function TasksView() {
     [graph]
   );
 
-  const PICKUP_NODES = ["QC-1", "QC-2", "QC-3", "a-entry", "b-entry", "c-entry", "d-entry", "e-entry", "f-entry"];
-  const DROPOFF_NODES = ["a-entry", "b-entry", "c-entry", "d-entry", "e-entry", "f-entry", "Gate"];
+  const PICKUP_NODES = ["QC-1", "QC-2", "QC-3", "a-entry", "b-entry", "c-entry", "d-entry", "e-entry", "f-entry", "Gate", "Yard"];
+  const DROPOFF_NODES = ["QC-1", "QC-2", "QC-3", "a-entry", "b-entry", "c-entry", "d-entry", "e-entry", "f-entry", "Gate", "Yard"];
 
   const pickupOptions = useMemo(
     () => nodeOptions.filter((n) => PICKUP_NODES.includes(n.id)),

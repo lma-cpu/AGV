@@ -196,11 +196,6 @@ export default function AIChat() {
               : "inset-x-3 bottom-3 h-[min(72vh,560px)] sm:inset-x-auto sm:bottom-auto sm:top-[84px] sm:right-4 sm:h-[420px] sm:w-[380px]"
           }`}
         >
-          {/* Arrow notch (desktop, pre-drag) */}
-          {!pos && (
-            <span className="hidden sm:block absolute -top-[7px] right-[30px] w-3 h-3 rotate-45 bg-white dark:bg-[var(--color-card)] border-t border-l border-line rounded-tl" />
-          )}
-
           {/* Header */}
           <div className="flex items-center justify-between px-4 py-3 border-b border-line rounded-t-2xl">
             <div className="flex items-center gap-2.5 min-w-0">

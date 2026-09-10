@@ -105,13 +105,6 @@ const WINDOWS: { key: string; label: string; long: string; seconds: number | nul
 
 const nowISO = () => new Date().toISOString().slice(0, 19).replace("T", " ");
 
-function fmtDur(s: number): string {
-  if (!s) return "—";
-  if (s < 60) return `${s.toFixed(0)}s`;
-  if (s < 3600) return `${(s / 60).toFixed(1)}m`;
-  return `${(s / 3600).toFixed(2)}h`;
-}
-
 /* ------------------------------------------------------------------ */
 /* Event Stream grouping                                                */
 /* ------------------------------------------------------------------ */
@@ -603,12 +596,6 @@ export default function DashboardView() {
             <MiniStat label={`Completed · ${win.long}`} value={`${taskReport.completedInWindow}`} />
             <MiniStat label="Pending / active" value={`${taskReport.pending} / ${taskReport.active}`} />
             <MiniStat label="Avg duration · window" value={taskReport.avgMinutes !== null ? `${taskReport.avgMinutes.toFixed(1)}m` : "—"} />
-            {kpis && (
-              <>
-                <MiniStat label="Throughput" value={`${kpis.moves_per_hour.toFixed(1)}/hr`} />
-                <MiniStat label="P95 latency" value={fmtDur(kpis.p95_task_latency_s)} />
-              </>
-            )}
           </div>
         </Card>
 

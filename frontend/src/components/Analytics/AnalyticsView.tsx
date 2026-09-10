@@ -61,20 +61,35 @@ export default function AnalyticsView() {
     return counts;
   }, [fleet]);
 
-  // Real work curve — completions across the ENTIRE simulation, bucketed to
-  // a "nice" step (5m/15m/1h…) so the axis stays readable at any duration.
-  // Chronological left→right, sim-clock based.
+  // Real work curve — task completions across the ENTIRE simulation, bucketed
+  // to a "nice" step (5m/15m/1h…). Buckets are aligned to `step` boundaries so
+  // the windows land on whole minutes of sim clock. Each bucket is converted
+  // to a rate (moves/hr = count × 3600/step) so the y-axis reads in the same
+  // "moves/hr" unit used everywhere else, and the axes are labelled.
   const throughput = useMemo(() => {
     const NICE_STEPS = [60, 120, 300, 600, 900, 1800, 3600, 7200];
     const step = NICE_STEPS.find((s) => simTime / s <= 12) ?? NICE_STEPS[NICE_STEPS.length - 1];
     const n = Math.max(1, Math.ceil(simTime / step));
-    const values = new Array<number>(n).fill(0);
+    const counts = new Array<number>(n).fill(0);
     for (const t of tasks.completed) {
       const ts = t.completed_at || 0;
       if (!ts || ts > simTime) continue;
-      values[Math.min(n - 1, Math.floor(ts / (simTime / n)))] += 1;
+      counts[Math.min(n - 1, Math.floor(ts / step))] += 1;
     }
-    return { values, span: n * step };
+    // Rate per window so "moves/hr" is directly comparable across step sizes.
+    const perHour = 3600 / step;
+    const values = counts.map((c) => c * perHour);
+    // Sparse x labels — start, midpoint, now — so the progression reads as
+    // "throughput over sim time" without cluttering the chart.
+    const idxs = n <= 1 ? [0] : n === 2 ? [0, n - 1] : [0, Math.floor((n - 1) / 2), n - 1];
+    const xTicks = idxs.map((idx) => ({
+      label: idx === 0 ? "0" : idx === n - 1 ? "now" : fmtClock(idx * step),
+      frac: n > 1 ? idx / (n - 1) : 0,
+    }));
+    // Sparse y labels — just zero and a nice ceiling for the peak.
+    const maxV = Math.max(...values, 0);
+    const yTicks = maxV > 0 ? [0, ceilToNice(maxV)] : [0];
+    return { values, xTicks, yTicks, step };
   }, [tasks, simTime]);
 
   return (
@@ -176,17 +191,27 @@ export default function AnalyticsView() {
           <div className="flex items-center justify-between">
             <div>
               <CardLabel>Throughput</CardLabel>
-              <CardTitle className="mt-1">Task completions</CardTitle>
+              <CardTitle className="mt-1">Tasks completed / hr</CardTitle>
             </div>
-            <BarChart3 className="w-4 h-4 text-ink-faint" />
+            <div className="flex items-center gap-3">
+              <BarChart3 className="w-4 h-4 text-ink-faint" />
+            </div>
           </div>
+          <p className="mt-1 text-[11px] font-mono text-ink-faint">
+            Container moves finished per hour of simulated time, per {fmtClock(throughput.step)} window.
+          </p>
+
           <div className="mt-3">
-            <AreaChart data={throughput.values} height={110} />
-          </div>
-          <div className="mt-2 flex justify-between text-[11px] font-mono text-ink-faint">
-            <span>start</span>
-            <span>{fmtAxis(throughput.span / 2)}</span>
-            <span>now</span>
+            <AreaChart
+              data={throughput.values}
+              height={120}
+              yTicks={throughput.yTicks}
+              xTicks={throughput.xTicks}
+              yFormatter={(v) => `${Math.round(v)}`}
+              valueFormatter={(v) => `${Math.round(v)} moves/hr`}
+              yLabel="moves/hr"
+              xLabel="sim time"
+            />
           </div>
         </Card>
       </div>
@@ -198,7 +223,8 @@ export default function AnalyticsView() {
   );
 }
 
-function fmtAxis(seconds: number): string {
+/** Compact sim-clock label for sparse x-axis ticks: "0", "90m", "2h30m". */
+function fmtClock(seconds: number): string {
   const s = Math.max(0, Math.round(seconds));
   if (s >= 3600) {
     const h = Math.floor(s / 3600);
@@ -206,6 +232,13 @@ function fmtAxis(seconds: number): string {
     return m ? `${h}h${m}` : `${h}h`;
   }
   return `${Math.max(1, Math.round(s / 60))}m`;
+}
+
+/** Smallest 1/2/5×10^n value ≥ `v` — a clean ceiling for the y-peak label. */
+function ceilToNice(v: number): number {
+  const pow = Math.pow(10, Math.floor(Math.log10(v)));
+  const s = v / pow <= 1 ? 1 : v / pow <= 2 ? 2 : v / pow <= 5 ? 5 : 10;
+  return s * pow;
 }
 
 /* Layout-mirroring placeholder for the pre-first-push state. */function SectionSkeleton() {

@@ -8,14 +8,11 @@ the aggregated result is what the comparison UI and the AI assistant consume.
 
 from __future__ import annotations
 
-import gzip
 import json
-import re
 import sqlite3
 import statistics
 import time
 import uuid
-from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -32,7 +29,6 @@ VALID_ALGORITHMS = ("astar", "dijkstra")
 VALID_POLICIES = ("first_idle", "nearest", "highest_battery", "round_robin", "prolog")
 VALID_TASK_MODES = ("list", "arrival")
 TERMINATION_REASONS = ("all_completed", "time_cap", "stalled")
-_RECORDING_ID_RE = re.compile(r"^[a-f0-9]{1,64}$")
 
 
 class ScenarioSpec(BaseModel):
@@ -65,7 +61,6 @@ class ScenarioSpec(BaseModel):
     warmup_s: float = Field(default=60.0, ge=0.0)
     stall_detect_s: float = Field(default=300.0, ge=10.0)
     timeline_step_s: float = Field(default=30.0, ge=5.0, le=600.0)
-    record_interval_s: float = Field(default=0.5, ge=0.1, le=10.0)
     agv_cost_per_hour: float = Field(default=25.0, ge=0.0)
     energy_cost_per_battery_pct: float = Field(default=0.05, ge=0.0)
     container_seed: dict[str, int] | None = None
@@ -156,8 +151,6 @@ class RunResult:
     kpis: dict
     timeline: list[dict]
     events: list[dict]
-    frames: list[dict] | None = None
-    graph: dict | None = None
 
 
 def _sample(sim: Simulation, t: float) -> dict:
@@ -236,79 +229,7 @@ def _compute_kpis(sim: Simulation, spec: ScenarioSpec, timeline: list[dict]) -> 
     }
 
 
-# ---------------------------------------------------------------------------
-# Replay recording (thin, gzip'd in-memory LRU)
-# ---------------------------------------------------------------------------
-
-_MAX_RECORD_FRAMES = 120_000
-_MAX_RECORDINGS = 12
-_RECORDING_FILE_CAP = 300
-_RECORDINGS: "OrderedDict[str, bytes]" = OrderedDict()
-RECORDING_DIR = Path(__file__).resolve().parent / "scenario_data" / "recordings"
-
-
-def _frame_fleet(sim: Simulation) -> list[dict]:
-    """Wire-format AGV snapshots (exactly what the maps consume live)."""
-    return [a.to_dict() for a in sim.fleet.get_all_agvs() if not a.is_crane]
-
-
-def _frame_signature(fleet: list[dict]) -> tuple:
-    return tuple(
-        (a["id"], a["x"], a["y"], a["status"], a["battery"], a["path_index"], a["current_node"], a["towing"])
-        for a in fleet
-    )
-
-
-def _recording_path(recording_id: str) -> Path:
-    return RECORDING_DIR / f"{recording_id}.json.gz"
-
-
-def _store_recording(rid: str, payload: dict) -> None:
-    raw = json.dumps(payload).encode("utf-8")
-    data = gzip.compress(raw, mtime=0)
-    _RECORDINGS[rid] = data
-    _RECORDINGS.move_to_end(rid)
-    while len(_RECORDINGS) > _MAX_RECORDINGS:
-        _RECORDINGS.popitem(last=False)
-    try:
-        RECORDING_DIR.mkdir(parents=True, exist_ok=True)
-        tmp = _recording_path(rid).with_suffix(".tmp")
-        tmp.write_bytes(data)
-        tmp.replace(_recording_path(rid))
-        files = sorted(RECORDING_DIR.glob("*.json.gz"), key=lambda p: p.stat().st_mtime, reverse=True)
-        for stale in files[_RECORDING_FILE_CAP:]:
-            stale.unlink(missing_ok=True)
-    except OSError:
-        pass  # recordings are best-effort; the in-memory copy still serves reads
-
-
-def get_recording(recording_id: str) -> Optional[dict]:
-    if not _RECORDING_ID_RE.fullmatch(recording_id):
-        return None
-    raw = _RECORDINGS.get(recording_id)
-    if raw is None:
-        try:
-            raw = _recording_path(recording_id).read_bytes()
-            _RECORDINGS[recording_id] = raw
-            _RECORDINGS.move_to_end(recording_id)
-        except OSError:
-            return None
-    else:
-        _RECORDINGS.move_to_end(recording_id)
-    return json.loads(gzip.decompress(raw).decode("utf-8"))
-
-
-def prune_recording(recording_id: str) -> None:
-    if not _RECORDING_ID_RE.fullmatch(recording_id):
-        return
-    _RECORDINGS.pop(recording_id, None)
-    try:
-        _recording_path(recording_id).unlink(missing_ok=True)
-    except OSError:
-        pass
-
-
-def run_single(spec: ScenarioSpec, seed: int, dt: float = 0.1, record: bool = False, record_interval_s: float = 0.5) -> RunResult:
+def run_single(spec: ScenarioSpec, seed: int, dt: float = 0.1) -> RunResult:
     cfg = spec_to_config(spec)
     cfg.seed = seed
     sim = Simulation(cfg)
@@ -319,10 +240,6 @@ def run_single(spec: ScenarioSpec, seed: int, dt: float = 0.1, record: bool = Fa
     last_completed = 0
     last_completion_t = 0.0
     reason = "all_completed"
-
-    frames: list[dict] | None = [] if record else None
-    next_frame_t = 0.0
-    last_sig = None
 
     while True:
         sim.tick(dt)
@@ -336,15 +253,6 @@ def run_single(spec: ScenarioSpec, seed: int, dt: float = 0.1, record: bool = Fa
         while t >= next_sample_t + spec.timeline_step_s:
             next_sample_t += spec.timeline_step_s
             timeline.append(_sample(sim, next_sample_t))
-
-        if record and frames is not None and t >= next_frame_t:
-            next_frame_t += record_interval_s
-            if len(frames) < _MAX_RECORD_FRAMES:
-                fleet = _frame_fleet(sim)
-                sig = _frame_signature(fleet)
-                if sig != last_sig:
-                    last_sig = sig
-                    frames.append({"t": round(t, 2), "fleet": fleet})
 
         if t >= spec.sim_time_cap:
             reason = "time_cap"
@@ -373,8 +281,6 @@ def run_single(spec: ScenarioSpec, seed: int, dt: float = 0.1, record: bool = Fa
         kpis=kpis,
         timeline=timeline,
         events=events,
-        frames=frames,
-        graph=sim.graph.to_dict() if record else None,
     )
 
 
@@ -405,23 +311,14 @@ def _aggregate(runs: list[RunResult]) -> dict:
     return {"kpis": aggregated, "timeline": timeline}
 
 
-def run_spec(spec: ScenarioSpec, record: bool = False, record_interval_s: float | None = None) -> dict:
+def run_spec(spec: ScenarioSpec) -> dict:
     """Run a spec (seeds repetitions) and return a full, aggregatable result dict."""
     errors = validate_spec(spec)
     if errors:
         raise ValueError("; ".join(errors))
-    interval = record_interval_s or spec.record_interval_s
-    runs = [
-        run_single(
-            spec,
-            seed,
-            record=record and seed == spec.seeds - 1,
-            record_interval_s=interval,
-        )
-        for seed in range(spec.seeds)
-    ]
+    runs = [run_single(spec, seed) for seed in range(spec.seeds)]
     agg = _aggregate(runs)
-    result = {
+    return {
         "name": spec.name,
         "spec": spec.model_dump(),
         "runs": [
@@ -439,27 +336,6 @@ def run_spec(spec: ScenarioSpec, record: bool = False, record_interval_s: float 
         "events": runs[-1].events,
         "engine_version": ENGINE_VERSION,
     }
-    last = runs[-1]
-    if record and last.frames:
-        rid = uuid.uuid4().hex[:10]
-        _store_recording(
-            rid,
-            {
-                "recording_id": rid,
-                "name": spec.name,
-                "interval_s": interval,
-                "sim_seconds": last.sim_seconds,
-                "graph": last.graph,
-                "frames": last.frames,
-            },
-        )
-        result["recording"] = {
-            "recording_id": rid,
-            "frames": len(last.frames),
-            "interval_s": interval,
-            "sim_seconds": last.sim_seconds,
-        }
-    return result
 
 
 def summarize_result(result: dict) -> str:
@@ -564,7 +440,6 @@ class ScenarioStore:
                 # payload and memory; full results are served by GET /{sid}.
                 raw.pop("timeline", None)
                 raw.pop("events", None)
-                raw.pop("frames", None)
                 latest = raw
             results.append({"id": r["id"], "name": r["name"], "created_at": r["created_at"], "latest": latest})
         return results
@@ -619,9 +494,6 @@ class ScenarioPlanner:
         return self.store.list_scenarios()
 
     def delete(self, sid: str) -> bool:
-        latest = self.store.get_latest_result(sid)
-        if latest and latest.get("recording"):
-            prune_recording(latest["recording"]["recording_id"])
         return self.store.delete_scenario(sid)
 
     def get_result(self, sid: str) -> Optional[dict]:
@@ -632,7 +504,7 @@ class ScenarioPlanner:
         spec = self.store.get_spec(sid)
         if spec is None:
             raise KeyError(sid)
-        result = run_spec(spec, record=True)
+        result = run_spec(spec)
         result["scenario_id"] = sid
         self.store.save_result(sid, result)
         return result

@@ -145,10 +145,8 @@ them; if the AI service is offline it falls back to a rule-based parser, so the
 planner features always work."
 
 **7. "Where is the data stored?"**
-Plain: "Scenarios you save go into a small database file on the backend; recorded
-simulations are compressed and replayed in the dashboard."
-Detail: "SQLite via the stdlib, gzip'd JSON replay recordings, and CSV export for
-reports."
+Plain: "Scenarios you save go into a small database file on the backend."
+Detail: "SQLite via the stdlib, plus CSV export for reports."
 
 **8. "Why did you use Prolog?"** (if asked about the logic component)
 Plain: "Dispatch is a rule-based problem — which cart is eligible to take which job.
@@ -210,7 +208,7 @@ Suggested division of labor if you're 2-3 people:
 - **Stack:** Python + FastAPI (backend), SWI-Prolog (dispatch rules), React + Three.js
   (frontend), WebSocket (live updates), SQLite (storage).
 - **Main features:** live fleet simulation, A\*/Dijkstra pathfinding lab, what-if
-  scenario planner (sweep, compare, replay, CSV export), Prolog dispatch engine (with
+  scenario planner (sweep, compare, CSV export), Prolog dispatch engine (with
   an explainable rule chain per assignment), AI chat assistant, optional login.
 - **Key numbers the professor may ask about:** dashboard shows moves/hour,
   container delay time, cart utilization, downtime, and cost per move.

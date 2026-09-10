@@ -258,14 +258,6 @@ export default function PrologReasoningCard() {
                                 congestion: {chosenCand!.distance.toFixed(0)}m raw + {congestionPenalty}m → {d.effective_cost}m
                               </span>
                             )}
-                            {d.base_priority !== undefined && d.base_priority < d.priority && (
-                              <span
-                                className="px-1.5 py-0.5 rounded-md bg-amber-500/10 text-amber-600 dark:text-amber-400 text-[11px] font-mono"
-                                title="task waited past wait_boost_after/1 — effective_priority/2 escalated it one rank"
-                              >
-                                wait-boosted: prio {d.base_priority} → {d.priority}
-                              </span>
-                            )}
                           </div>
                           <div className="grid grid-cols-1 md:grid-cols-2 gap-2 px-3 pb-3 pt-1.5">
                           {/* Candidates */}

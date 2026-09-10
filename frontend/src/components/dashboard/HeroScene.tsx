@@ -40,7 +40,7 @@ export default function HeroScene() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<YardScene | null>(null);
 
-  const graph = useStore((s) => s.replayGraph ?? s.graph);
+  const graph = useStore((s) => s.graph);
   const selectedAgvId = useStore((s) => s.selectedAgvId);
   const selectedCraneId = useStore((s) => s.selectedCraneId);
   const tasks = useStore((s) => s.tasks);

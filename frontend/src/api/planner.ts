@@ -1,8 +1,6 @@
 import { apiReq } from "./request";
 import type {
   CompareResult,
-  RecordingMeta,
-  ReplayRecording,
   ScenarioListItem,
   ScenarioResult,
   ScenarioSpec,
@@ -55,8 +53,4 @@ export async function compareScenarios(ids: string[]): Promise<CompareResult> {
 
 export async function exportScenario(sid: string): Promise<{ filename: string; content: string }> {
   return apiReq<{ filename: string; content: string }>(`/api/scenarios/${sid}/export`);
-}
-
-export async function fetchRecording(meta: RecordingMeta): Promise<ReplayRecording> {
-  return apiReq<ReplayRecording>(`/api/scenarios/replay/${meta.recording_id}`);
 }

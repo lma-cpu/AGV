@@ -35,8 +35,8 @@ function speedColor(s: number, max: number): string {
 }
 
 export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
-  const graph = useStore((s) => s.replayGraph ?? s.graph);
-  const fleet = useStore((s) => s.replayFleet ?? s.fleet);
+  const graph = useStore((s) => s.graph);
+  const fleet = useStore((s) => s.fleet);
   const selectedAgvId = useStore((s) => s.selectedAgvId);
   const selectAgv = useStore((s) => s.selectAgv);
   const selectedCraneId = useStore((s) => s.selectedCraneId);
@@ -53,15 +53,11 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
   const [localEnd, setLocalEnd] = useState(endNode);
   const [localShowProcess, setLocalShowProcess] = useState(true);
   const [localSpeed, setLocalSpeed] = useState(1);
-  const [localDijkstra, setLocalDijkstra] = useState(false);
   const [localPath, setLocalPath] = useState<string[]>([]);
   const [localSteps, setLocalSteps] = useState<{ node: string; phase: string }[]>([]);
   const [localCost, setLocalCost] = useState(0);
   const [localNodesExpanded, setLocalNodesExpanded] = useState(0);
   const [localTimeMs, setLocalTimeMs] = useState(0);
-  const [localComparison, setLocalComparison] = useState<{ path: string[]; cost: number; nodes_expanded: number } | null>(null);
-  const [localDijkPath, setLocalDijkPath] = useState<string[]>([]);
-  const [localDijkTimeMs, setLocalDijkTimeMs] = useState(0);
   const [searchError, setSearchError] = useState("");
   const [hoverInfo, setHoverInfo] = useState<{ x: number; y: number; content: string } | null>(null);
   const pz = usePanZoom({ viewW: MAP_W, viewH: MAP_H });
@@ -100,10 +96,9 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
     return m;
   }, [graph]);
 
-  const runSearch = useCallback(async (s?: string, g?: string, includeDijkstra?: boolean) => {
+  const runSearch = useCallback(async (s?: string, g?: string) => {
     const start = s || localStart;
     const goal = g || localEnd;
-    const withDijkstra = includeDijkstra ?? localDijkstra;
     setSearchError("");
     try {
       const data = await apiReq<PathSearchResult>(`/api/path/astar?start=${start}&goal=${goal}`);
@@ -116,19 +111,12 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
       setEndNode(goal);
       stepIdxRef.current = -1;
       setAnimatedStepIndex(-1);
-
-      if (withDijkstra) {
-        const data2 = await apiReq<PathSearchResult>(`/api/path/dijkstra?start=${start}&goal=${goal}`);
-        setLocalComparison({ path: data2.path || [], cost: data2.cost, nodes_expanded: data2.nodes_expanded });
-        setLocalDijkPath(data2.path || []);
-        setLocalDijkTimeMs(data2.planning_time_ms || 0);
-      }
     } catch (err) {
       // Surface the failure in the popup — silently keeping the previous
       // (now wrong) path/stats is worse than no answer.
       setSearchError(err instanceof Error ? err.message : "Search failed");
     }
-  }, [localDijkstra, localEnd, localStart, setEndNode, setStartNode]);
+  }, [localEnd, localStart, setEndNode, setStartNode]);
 
   // One-shot boot auto-run. It intentionally runs only once (a ref latch), so a
   // down backend can't re-arm it into an A* request storm on every WS re-render
@@ -141,7 +129,7 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
     if (!autoRun || bootRanRef.current) return;
     if (bootNodes === 0) return; // wait until the graph is loaded
     bootRanRef.current = true;
-    void runSearch(bootStartNode, bootEndNode, false);
+    void runSearch(bootStartNode, bootEndNode);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoRun, bootNodes]);
 
@@ -216,13 +204,6 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
     }
     return { d, len };
   }, [localPath, nodeMap]);
-  const pathsIdentical = useMemo(
-    () =>
-      localPath.length > 1 &&
-      localDijkPath.length > 1 &&
-      localPath.join("→") === localDijkPath.join("→"),
-    [localPath, localDijkPath]
-  );
 
   const onSvgPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
     pz.onPointerMove(e);
@@ -322,18 +303,6 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
                 />
               )}
             </g>
-          );
-        })}
-
-        {/* Dijkstra comparison path (hidden when identical to A* to avoid overlap).
-            Search visualizations coexist with AGV selection instead of being erased by it. */}
-        {localDijkstra && !pathsIdentical && localDijkPath.length > 1 && localDijkPath.map((nodeId, i) => {
-          if (i === 0) return null;
-          const prev = nodeMap.get(localDijkPath[i - 1]), curr = nodeMap.get(nodeId);
-          if (!prev || !curr) return null;
-          return (
-            <line key={`dijk-${i}`} x1={prev.x} y1={prev.y} x2={curr.x} y2={curr.y}
-              stroke="var(--map-segment)" strokeWidth={2} strokeDasharray="6 3" strokeLinecap="round" opacity={0.7} />
           );
         })}
 
@@ -505,9 +474,6 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
         <span><span className="inline-block w-2 h-2 rounded-full bg-[var(--map-reach)] mr-1 align-middle" />Start</span>
         <span><span className="inline-block w-2 h-2 rounded-full bg-[var(--map-unreach)] mr-1 align-middle" />Goal</span>
         <span><span className="inline-block w-3 h-0.5 bg-accent mr-1 align-middle" />A* Path</span>
-        {localDijkstra && !pathsIdentical && localDijkPath.length > 1 && (
-          <span><span className="inline-block w-3 mr-1 align-middle" style={{ borderTop: "2px dashed var(--map-segment)", height: 0 }} />Dijkstra Path</span>
-        )}
         <span><span className="inline-block w-3 mr-1 align-middle" style={{ borderTop: "1.5px dashed var(--map-route)", height: 0 }} />AGV Route</span>
         <span><span className="inline-block w-4 h-1 rounded-full mr-1 align-middle" style={{ background: "var(--map-speed-gradient, linear-gradient(90deg, hsl(236 72% 62%), hsl(302 72% 62%)))" }} />Speed</span>
       </div>
@@ -567,36 +533,6 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
             </div>
           )}
 
-          {localDijkstra && localComparison && (
-            <div className="mb-3 p-2 bg-slate-50 rounded-xl border border-line">
-              <div className="text-[9px] font-mono text-ink-faint mb-1.5">DIJKSTRA COMPARISON</div>
-              <div className="grid grid-cols-2 gap-1.5 text-[10px] font-mono">
-                <div className="bg-white rounded-lg px-2 py-1.5 dark:bg-slate-200">
-                  <div className="text-[9px] font-mono text-accent-strong mb-0.5">A*</div>
-                  <div>Cost <span className="font-semibold text-ink">{localCost.toFixed(1)}</span></div>
-                  <div>Nodes <span className="font-semibold text-ink">{localNodesExpanded}</span></div>
-                  <div>Time <span className="font-semibold text-ink">{localTimeMs.toFixed(1)}ms</span></div>
-                </div>
-                <div className="bg-white rounded-lg px-2 py-1.5 dark:bg-slate-200">
-                  <div className="text-[9px] font-mono text-ink-soft mb-0.5">Dijkstra</div>
-                  <div>Cost <span className="font-semibold text-ink">{Number.isFinite(localComparison.cost) ? localComparison.cost.toFixed(1) : "∞"}</span></div>
-                  <div>Nodes <span className="font-semibold text-ink">{localComparison.nodes_expanded}</span></div>
-                  <div>Time <span className="font-semibold text-ink">{localDijkTimeMs.toFixed(1)}ms</span></div>
-                </div>
-              </div>
-              {localNodesExpanded > 0 && localComparison.nodes_expanded > 0 && (
-                <div className="text-[9px] font-mono text-amber-600 mt-1.5">
-                  Dijkstra explored {((localComparison.nodes_expanded - localNodesExpanded) / localNodesExpanded * 100).toFixed(0)}% more nodes
-                </div>
-              )}
-              {pathsIdentical && (
-                <div className="text-[9px] font-mono text-emerald-600 mt-1">
-                  Both algorithms found the identical optimal path
-                </div>
-              )}
-            </div>
-          )}
-
           <div className="space-y-2">
             <label className="flex items-center gap-2 text-[11px] text-ink-soft cursor-pointer" onClick={(e) => e.stopPropagation()}>
               <input type="checkbox" checked={localShowProcess}
@@ -612,12 +548,6 @@ export default function PortMap({ autoRun = true }: { autoRun?: boolean }) {
                   className="w-full h-1 accent-[var(--color-accent)]" />
               </div>
             )}
-            <label className="flex items-center gap-2 text-[11px] text-ink-soft cursor-pointer" onClick={(e) => e.stopPropagation()}>
-              <input type="checkbox" checked={localDijkstra}
-                onChange={(e) => { setLocalDijkstra(e.target.checked); if (e.target.checked) runSearch(undefined, undefined, true); }}
-                className="w-3 h-3 rounded border-line" />
-              Compare with Dijkstra
-            </label>
           </div>
         </div>
       </div>

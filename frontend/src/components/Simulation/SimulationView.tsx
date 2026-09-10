@@ -31,7 +31,6 @@ const DEFAULT_SPEC: ScenarioSpec = {
   warmup_s: 60.0,
   stall_detect_s: 300.0,
   timeline_step_s: 30.0,
-  record_interval_s: 0.5,
   agv_cost_per_hour: 25.0,
   energy_cost_per_battery_pct: 0.05,
   container_seed: null,
@@ -39,23 +38,45 @@ const DEFAULT_SPEC: ScenarioSpec = {
 
 const SPEEDS = [1, 5, 10];
 
+/* Per-node default container stock — mirrors backend/inventory.py
+ * DEFAULT_COUNTS so the fields start filled like the other builder cards. */
+const CONTAINER_STOCK_NODES = ["QC-1", "QC-2", "QC-3", "Gate", "a-entry", "b-entry", "c-entry", "d-entry", "e-entry", "f-entry", "Yard"] as const;
+const DEFAULT_CONTAINER_STOCK: Record<string, number> = {
+  "QC-1": 24,
+  "QC-2": 24,
+  "QC-3": 24,
+  Gate: 18,
+  "a-entry": 10,
+  "b-entry": 10,
+  "c-entry": 10,
+  "d-entry": 10,
+  "e-entry": 10,
+  "f-entry": 10,
+  Yard: 14,
+};
+const defaultSeedValues = (): Record<string, string> =>
+  Object.fromEntries(CONTAINER_STOCK_NODES.map((n) => [n, String(DEFAULT_CONTAINER_STOCK[n])]));
+
 const tasksToText = (tasks: string[][]) => tasks.map((t) => t.join(",")).join("\n");
 
 export default function SimulationView() {
-  const { simTime, activeSpec, setActiveSpec, simSpeed, setSimSpeed, engineVersion, pushToast } = useStore();
-  const [spec, setSpec] = useState<ScenarioSpec>(() => ({ ...(activeSpec ?? DEFAULT_SPEC) }));
+  const { simTime, activeSpec, setActiveSpec, simSpeed, setSimSpeed, engineVersion, pushToast, batteryThreshold } = useStore();
+  const [spec, setSpec] = useState<ScenarioSpec>(() => ({
+    ...(activeSpec ?? DEFAULT_SPEC),
+    battery_threshold: activeSpec?.battery_threshold ?? batteryThreshold,
+    algorithm: "astar",
+  }));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [taskListText, setTaskListText] = useState("");
   const [resetArmed, setResetArmed] = useState(false);
   const [seedOpen, setSeedOpen] = useState(false);
-  const [seedValues, setSeedValues] = useState<Record<string, string>>({});
+  const [seedValues, setSeedValues] = useState<Record<string, string>>(defaultSeedValues);
 
   const buildContainerSeed = (): Record<string, number> | null => {
-    const entries = ["QC-1", "QC-2", "QC-3", "Gate", "a-entry", "b-entry", "c-entry", "d-entry", "e-entry", "f-entry", "Yard"];
     const out: Record<string, number> = {};
     let any = false;
-    for (const node of entries) {
+    for (const node of CONTAINER_STOCK_NODES) {
       const raw = seedValues[node];
       if (raw !== undefined && raw !== "") {
         const n = Number(raw);
@@ -72,7 +93,7 @@ export default function SimulationView() {
 
   useEffect(() => {
     if (activeSpec) {
-      setSpec({ ...activeSpec });
+      setSpec({ ...activeSpec, algorithm: "astar" });
       setTaskListText(tasksToText(activeSpec.task_list ?? []));
     }
   }, [activeSpec]);
@@ -117,9 +138,10 @@ export default function SimulationView() {
       // AGV; task_count=0 means "unlimited" on the engine. A finite task_count
       // (e.g. the default 12) would cap total generated tasks and leave the
       // surplus AGVs with no work in larger fleets.
-      const payload = {
+      const payload: ScenarioSpec = {
         ...spec,
         container_seed,
+        algorithm: "astar",
         task_count: spec.task_mode === "arrival" ? 0 : spec.task_count,
       };
       const res = await configureSim(payload);
@@ -141,8 +163,9 @@ export default function SimulationView() {
       return;
     }
     setResetArmed(false);
-    setSpec({ ...DEFAULT_SPEC });
+    setSpec({ ...DEFAULT_SPEC, battery_threshold: useStore.getState().batteryThreshold });
     setTaskListText("");
+    setSeedValues(defaultSeedValues());
     pushToast("Form restored to defaults (not yet applied).", "info");
   };
 
@@ -223,12 +246,10 @@ export default function SimulationView() {
           <Card hover={false}>
             <CardTitle>Assignment</CardTitle>
             <div className="mt-3 grid grid-cols-3 gap-2">
-              <SelectField
-                label="Algorithm"
-                value={spec.algorithm}
-                options={[["astar", "A*"], ["dijkstra", "Dijkstra"]]}
-                onChange={(v) => setSpec((s) => ({ ...s, algorithm: v as ScenarioSpec["algorithm"] }))}
-              />
+              <div>
+                <label className="text-[10px] font-mono uppercase tracking-wider text-ink-faint block mb-1">Algorithm</label>
+                <div className="rounded-lg bg-slate-50 border border-line px-2 py-1.5 text-[11px] font-mono text-ink-soft">A*</div>
+              </div>
               <SelectField
                 label="Assignment"
                 value={spec.assignment_policy}
@@ -261,22 +282,19 @@ export default function SimulationView() {
         </div>
       </div>
 
-      {/* Container Seed Stock */}
-      <Card hover={false}>
+      {/* Container Stock */}
+      <Card hover={false} className="mt-4">
         <button
           onClick={() => setSeedOpen((v) => !v)}
           className="w-full flex items-center justify-between"
         >
-          <CardTitle>Container Seed Stock</CardTitle>
+          <CardTitle>Container Stock</CardTitle>
           <ChevronDown className={`w-3.5 h-3.5 transition-transform ${seedOpen ? "rotate-180" : ""}`} />
         </button>
         {seedOpen && (
           <div className="mt-3">
-            <p className="text-xs font-mono text-ink-faint mb-2">
-              Leave empty to use backend defaults (QC 24 each, Gate 18, entries 10, Yard 14 — total 164).
-            </p>
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2">
-              {(["QC-1", "QC-2", "QC-3", "Gate", "a-entry", "b-entry", "c-entry", "d-entry", "e-entry", "f-entry", "Yard"] as const).map((node) => (
+              {CONTAINER_STOCK_NODES.map((node) => (
                 <NumField
                   key={node}
                   label={node}

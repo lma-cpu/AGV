@@ -25,8 +25,6 @@ interface AppState {
   searchQuery: string;
   dark: boolean;
   aiChatMessages: { role: string; content: string }[];
-  replayFleet: AGV[] | null;
-  replayGraph: GraphData | null;
   kpis: LiveKpis | null;
   simTime: number;
   simSpeed: number;
@@ -55,9 +53,6 @@ interface AppState {
   setSearchQuery: (q: string) => void;
   setDark: (v: boolean) => void;
   setAiChatMessages: (msgs: { role: string; content: string }[]) => void;
-  setReplayFleet: (agvs: AGV[] | null) => void;
-  setReplayGraph: (g: GraphData | null) => void;
-  clearReplay: () => void;
   setKpis: (k: LiveKpis) => void;
   setSimTime: (t: number) => void;
   setSimSpeed: (v: number) => void;
@@ -87,8 +82,6 @@ export const useStore = create<AppState>((set) => ({
   searchQuery: "",
   dark: true,
   aiChatMessages: [],
-  replayFleet: null,
-  replayGraph: null,
   kpis: null,
   simTime: 0,
   simSpeed: 1,
@@ -118,9 +111,6 @@ export const useStore = create<AppState>((set) => ({
   setSearchQuery: (q) => set({ searchQuery: q }),
   setDark: (v) => set({ dark: v }),
   setAiChatMessages: (msgs) => set({ aiChatMessages: msgs }),
-  setReplayFleet: (agvs) => set({ replayFleet: agvs }),
-  setReplayGraph: (g) => set({ replayGraph: g }),
-  clearReplay: () => set({ replayFleet: null, replayGraph: null }),
   setKpis: (k) => set({ kpis: k }),
   setSimTime: (t) => set({ simTime: t }),
   setSimSpeed: (v) => set({ simSpeed: v }),

@@ -108,11 +108,28 @@ export function AreaChart({
   height = 90,
   stroke = "var(--color-accent)",
   fill = "var(--color-accent)",
+  yTicks,
+  xTicks,
+  yFormatter = (v: number) => String(Math.round(v)),
+  valueFormatter = (v: number) => String(Math.round(v)),
+  xLabel,
+  yLabel,
 }: {
   data: number[];
   height?: number;
   stroke?: string;
   fill?: string;
+  /** Y-axis labels rendered beside the plot, bottom→top order. Scale is fixed by the last value. */
+  yTicks?: number[];
+  /** X-axis labels under the plot; frac = horizontal position, 0 = left, 1 = right. */
+  xTicks?: { label: string; frac: number }[];
+  yFormatter?: (v: number) => string;
+  /** How the on-plot "now" value is rendered — use to add units (e.g. "moves/hr"). */
+  valueFormatter?: (v: number) => string;
+  /** Optional caption under the x-axis ticks (right aligned). */
+  xLabel?: string;
+  /** Optional caption under the y-axis labels (left aligned). */
+  yLabel?: string;
 }) {
   const id = useId().replace(/:/g, "");
   const w = 100;
@@ -126,12 +143,13 @@ export function AreaChart({
       </svg>
     );
   }
-  const max = Math.max(...clean, 1);
-  const min = Math.min(...clean, 0);
-  const range = max - min || 1;
+  // Counts are zero-anchored: scale to the top y tick when supplied,
+  // otherwise to the data's own max.
+  const top = yTicks?.length ? yTicks[yTicks.length - 1] : Math.max(...clean, 1);
+  const range = Math.max(top, 1);
   const pts = clean.map((v, i) => {
     const x = pad + (i / Math.max(clean.length - 1, 1)) * (w - pad * 2);
-    const y = height - pad - ((v - min) / range) * (height - pad * 2);
+    const y = height - pad - (Math.min(v, top) / range) * (height - pad * 2);
     return [x, y] as const;
   });
   const line = pts.map(([x, y], i) => `${i === 0 ? "M" : "L"}${x.toFixed(2)} ${y.toFixed(2)}`).join(" ");
@@ -145,44 +163,85 @@ export function AreaChart({
   const labelRight = leftPct > 80;
 
   return (
-    <div className="relative w-full" style={{ height }}>
-      <svg viewBox={`0 0 ${w} ${height}`} preserveAspectRatio="none" className="w-full" style={{ height }}>
-        <defs>
-          <linearGradient id={`ag-${id}`} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={fill} stopOpacity="0.28" />
-            <stop offset="100%" stopColor={fill} stopOpacity="0" />
-          </linearGradient>
-        </defs>
-        <motion.path d={area} fill={`url(#ag-${id})`} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 1 }} />
-        <motion.path
-          d={line}
-          fill="none"
-          stroke={stroke}
-          strokeWidth={1.8}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          initial={{ pathLength: 0 }}
-          animate={{ pathLength: 1 }}
-          transition={{ duration: 1.1, ease: "easeOut" }}
-        />
-      </svg>
-      <span
-        aria-hidden
-        className="absolute w-1.5 h-1.5 rounded-full ring-2 ring-white/70 dark:ring-white/20"
-        style={{ left: `${leftPct}%`, top: `${topPct}%`, transform: "translate(-50%,-50%)", background: stroke }}
-      />
-      <span
-        className={`absolute text-[11px] font-dot font-bold text-ink tabular-nums whitespace-nowrap ${
-          labelRight ? "text-right" : ""
-        }`}
-        style={{
-          top: `${topPct}%`,
-          transform: "translateY(-50%)",
-          ...(labelRight ? { right: `calc(${100 - leftPct}% + 8px)` } : { left: `calc(${leftPct}% + 8px)` }),
-        }}
-      >
-        {clean[clean.length - 1]}
-      </span>
+    <div className="w-full">
+      <div className="flex items-stretch">
+        {yTicks && yTicks.length > 0 && (
+          <div
+            className="shrink-0 w-7 pr-1.5 text-right text-[10px] font-mono text-ink-faint tabular-nums flex flex-col justify-between"
+            style={{ height }}
+          >
+            {yTicks.map((t) => (
+              <span key={t} className="leading-none">
+                {yFormatter(t)}
+              </span>
+            ))}
+          </div>
+        )}
+        <div className="relative flex-1 min-w-0" style={{ height }}>
+          <svg viewBox={`0 0 ${w} ${height}`} preserveAspectRatio="none" className="absolute inset-0 w-full h-full">
+            <defs>
+              <linearGradient id={`ag-${id}`} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor={fill} stopOpacity="0.28" />
+                <stop offset="100%" stopColor={fill} stopOpacity="0" />
+              </linearGradient>
+            </defs>
+            <motion.path d={area} fill={`url(#ag-${id})`} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 1 }} />
+            <motion.path
+              d={line}
+              fill="none"
+              stroke={stroke}
+              strokeWidth={1.8}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              initial={{ pathLength: 0 }}
+              animate={{ pathLength: 1 }}
+              transition={{ duration: 1.1, ease: "easeOut" }}
+            />
+          </svg>
+          <span
+            aria-hidden
+            className="absolute w-1.5 h-1.5 rounded-full ring-2 ring-white/70 dark:ring-white/20"
+            style={{ left: `${leftPct}%`, top: `${topPct}%`, transform: "translate(-50%,-50%)", background: stroke }}
+          />
+          <span
+            className={`absolute text-[11px] font-dot font-bold text-ink tabular-nums whitespace-nowrap ${
+              labelRight ? "text-right" : ""
+            }`}
+            style={{
+              top: `${topPct}%`,
+              transform: "translateY(-50%)",
+              ...(labelRight ? { right: `calc(${100 - leftPct}% + 8px)` } : { left: `calc(${leftPct}% + 8px)` }),
+            }}
+          >
+            {valueFormatter(clean[clean.length - 1])}
+          </span>
+        </div>
+      </div>
+      {xTicks && xTicks.length > 0 && (
+        <div className="flex mt-1.5">
+          {yTicks && yTicks.length > 0 && (
+            <div className="shrink-0 w-7 pr-1.5 text-right text-[10px] font-mono text-ink-faint overflow-hidden">
+              {/* y-axis caption, right-aligned under the y labels */}
+              {yLabel && <span className="whitespace-nowrap">{yLabel}</span>}
+            </div>
+          )}
+          <div className="relative flex-1 h-3.5 text-[10px] font-mono text-ink-faint tabular-nums">
+            {xTicks.map((t, i) => (
+              <span
+                key={i}
+                className="absolute whitespace-nowrap"
+                style={{
+                  left: `${t.frac * 100}%`,
+                  transform: i === 0 ? "none" : i === xTicks.length - 1 ? "translateX(-100%)" : "translateX(-50%)",
+                }}
+              >
+                {t.label}
+              </span>
+            ))}
+            {xLabel && <span className="absolute right-0 bottom-0 translate-y-3 whitespace-nowrap">{xLabel}</span>}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

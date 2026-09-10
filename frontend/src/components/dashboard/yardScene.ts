@@ -557,12 +557,12 @@ const AddGlowShader = {
   `,
 };
 
-/* Film-grain + chromatic aberration + vignette: applied last so the final
- * frame feels like camera footage rather than a sterile render. */
+/* Cinematic vignette: applied last so the final frame keeps a gentle
+ * corner darkening without softening edges with grain or chromatic
+ * aberration (removed — they read as blur, especially in dark mode). */
 const CinematicShader = {
   uniforms: {
     tDiffuse: { value: null },
-    uTime: { value: 0 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -573,29 +573,14 @@ const CinematicShader = {
   `,
   fragmentShader: /* glsl */ `
     uniform sampler2D tDiffuse;
-    uniform float uTime;
     varying vec2 vUv;
-
-    float hash(vec2 p) {
-      return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
-    }
 
     void main() {
       vec2 uv = vUv;
       vec2 center = uv - 0.5;
       float dist = length(center);
-      vec2 dir = dist > 0.0001 ? center / dist : vec2(0.0);
 
-      /* Chromatic aberration: red/blue shift outward from the frame center. */
-      float shift = 0.0035 * dist * dist;
-      float r = texture2D(tDiffuse, uv + dir * shift).r;
-      float g = texture2D(tDiffuse, uv).g;
-      float b = texture2D(tDiffuse, uv - dir * shift).b;
-      vec3 col = vec3(r, g, b);
-
-      /* Film grain (dithers with time so it flickers). */
-      float grain = (hash(uv * 240.0 + fract(uTime) * 57.0) - 0.5) * 0.05;
-      col += grain;
+      vec3 col = texture2D(tDiffuse, uv).rgb;
 
       /* Vignette: darken the corners. */
       col *= 1.0 - 0.35 * smoothstep(0.35, 0.9, dist);
@@ -855,6 +840,8 @@ export class YardScene {
     sprite: THREE.Sprite;
     kind: "block" | "quay" | "yard" | "gate";
     id: string;
+    /** Last label rendered, so unchanged counters skip a canvas/GPU redraw. */
+    text: string;
   }[] = [];
 
   /* Ambient FX. */
@@ -2141,7 +2128,7 @@ export class YardScene {
       sprite.position.set(b.x + b.w / 2, 50, b.y + b.h / 2);
       this.scene.add(sprite);
       this.fadeLabels.push(sprite);
-      this.areaCounters.push({ sprite, kind: "block", id: letter });
+      this.areaCounters.push({ sprite, kind: "block", id: letter, text: `Block ${letter}  S0  P0 D0` });
     }
     // Per-quay counters above each quay crane.
     for (let i = 0; i < CRANE_XS.length; i++) {
@@ -2149,7 +2136,7 @@ export class YardScene {
       sprite.position.set(CRANE_XS[i], 95, 40);
       this.scene.add(sprite);
       this.fadeLabels.push(sprite);
-      this.areaCounters.push({ sprite, kind: "quay", id: `QC-${i + 1}` });
+      this.areaCounters.push({ sprite, kind: "quay", id: `QC-${i + 1}`, text: `QC-${i + 1}  P0 D0` });
     }
     // Yard and gate counters.
     const mk = (kind: "yard" | "gate", text: string, x: number, y: number, z: number) => {
@@ -2157,7 +2144,7 @@ export class YardScene {
       sprite.position.set(x, y, z);
       this.scene.add(sprite);
       this.fadeLabels.push(sprite);
-      this.areaCounters.push({ sprite, kind, id: kind });
+      this.areaCounters.push({ sprite, kind, id: kind, text });
     };
     mk("yard", "Yard  S0  P0 D0", 455, 46, 513);
     mk("gate", "Gate  S0  P0 D0", 50, 58, 520);
@@ -2171,37 +2158,36 @@ export class YardScene {
     const blockScale = 0.08;
     const otherScale = 0.072;
     for (const c of this.areaCounters) {
+      const scale = c.kind === "block" ? blockScale : otherScale;
       let text: string;
-      let scale: number;
       if (c.kind === "block") {
         const p = nodePicks[c.id] ?? 0;
         const d = nodeDrops[c.id] ?? 0;
         const s = stock[`${c.id.toLowerCase()}-entry`] ?? (c.id in areas ? areas[c.id] : 0);
         text = `Block ${c.id}  S${s}  P${p} D${d}`;
-        scale = blockScale;
       } else if (c.kind === "quay") {
-        const p = nodePicks[c.id] ?? 0;
-        const d = nodeDrops[c.id] ?? 0;
-        text = `${c.id}  P${p} D${d}`;
-        scale = otherScale;
+        text = `${c.id}  P${nodePicks[c.id] ?? 0} D${nodeDrops[c.id] ?? 0}`;
       } else if (c.kind === "yard") {
-        const p = nodePicks["yard"] ?? 0;
-        const d = nodeDrops["yard"] ?? 0;
-        text = `Yard  S${areas["yard"] ?? 0}  P${p} D${d}`;
-        scale = otherScale;
+        text = `Yard  S${areas["yard"] ?? 0}  P${nodePicks["yard"] ?? 0} D${nodeDrops["yard"] ?? 0}`;
       } else {
-        const p = nodePicks["gate"] ?? 0;
-        const d = nodeDrops["gate"] ?? 0;
-        text = `Gate  S${areas["gate"] ?? 0}  P${p} D${d}`;
-        scale = otherScale;
+        text = `Gate  S${areas["gate"] ?? 0}  P${nodePicks["gate"] ?? 0} D${nodeDrops["gate"] ?? 0}`;
       }
+      // Only re-render when the label actually changes — the WS delivers
+      // container_state at 10 Hz and redrawing every counter every 100 ms
+      // churns the upload/dispose cycle on the GPU and keeps the labels from
+      // rendering the updated texture promptly.
+      if (c.text === text) continue;
       const fresh = this.makeLabel(text, { scale });
       const oldMat = c.sprite.material as THREE.SpriteMaterial | undefined;
+      c.sprite.material = fresh.material;
+      // Sync the sprite's box to the new texture's width so longer/shorter
+      // labels are not stretched or squashed into the old one.
+      c.sprite.scale.copy(fresh.scale);
+      c.text = text;
       if (oldMat) {
         oldMat.map?.dispose();
         oldMat.dispose();
       }
-      c.sprite.material = fresh.material;
     }
   }
 
@@ -3439,7 +3425,6 @@ export class YardScene {
       this.waterUniforms.uTime.value = now;
       this.waterUniforms.uCameraPos.value.copy(camPos);
     }
-    if (this.cinematicPass) this.cinematicPass.uniforms.uTime.value = now;
     const beaconPulse = 0.6 + 0.35 * Math.sin(now * 4);
     for (const st of this.chargingStations) {
       const mat = this.chargeBeaconMats.get(st);

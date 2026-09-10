@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import csv
-import gzip
 import io
 import json
 import os
@@ -26,7 +25,6 @@ from .scenarios import (
     ScenarioSpec,
     ScenarioStore,
     ScenarioPlanner,
-    get_recording,
     spec_to_config,
     validate_spec,
 )
@@ -307,7 +305,9 @@ def create_task(body: dict):
         priority = TaskPriority(body.get("priority", "normal"))
     except ValueError:
         return JSONResponse({"error": f"Invalid priority: {body.get('priority')}"}, status_code=400)
-    task = simulation.task_mgr.create_task(pickup, dropoff, priority)
+    if pickup == dropoff:
+        return JSONResponse({"error": "pickup_node and dropoff_node must differ"}, status_code=400)
+    task = simulation.create_manual_task(pickup, dropoff, priority)
     simulation.log_event("task_created", f"New task {task.id}: {pickup} → {dropoff}", "info")
     return task.to_dict()
 
@@ -494,11 +494,6 @@ PROLOG_RULE_DOCS = [
         "explains": "An AGV is eligible when it is idle, its battery is at or above the safety floor (battery_floor/1), and it has not already been handed a task this round (chosen/1).",
     },
     {
-        "rule": "effective_priority/2",
-        "title": "Starving tasks get louder",
-        "explains": "A task escalates one priority rank (low→normal→high→emergency, capped) for every full wait_boost_after interval it has waited. This is the anti-starvation rule.",
-    },
-    {
         "rule": "crosses/3 + penalty/3",
         "title": "Don't route through the jam",
         "explains": "The backend measures how much congested area each AGV's straight corridor to a pickup crosses; the KB converts that exposure into virtual extra metres via congestion_penalty_per.",
@@ -516,7 +511,7 @@ PROLOG_RULE_DOCS = [
     {
         "rule": "dispatch_round/0",
         "title": "One round, top priority first",
-        "explains": "Tasks are processed in descending effective priority (ties keep creation order), each with a full eligibility trace. chosen/1 guarantees an AGV never receives two tasks in one round.",
+        "explains": "Tasks are processed in descending priority (ties keep creation order), each with a full eligibility trace. chosen/1 guarantees an AGV never receives two tasks in one round.",
     },
 ]
 
@@ -540,8 +535,6 @@ def get_prolog_tuning():
 def put_prolog_tuning(body: dict):
     """Update the dispatch KB's policy knobs. Values are clamped; they take
     effect on the next dispatch round (each round injects them as facts)."""
-    if "wait_boost_after" in body:
-        simulation.prolog_tuning["wait_boost_after"] = max(0.0, min(300.0, float(body["wait_boost_after"])))
     if "congestion_penalty_per" in body:
         simulation.prolog_tuning["congestion_penalty_per"] = max(0.0, min(100.0, float(body["congestion_penalty_per"])))
     return dict(simulation.prolog_tuning)
@@ -558,7 +551,6 @@ def prolog_history(limit: int = 30):
 @app.get("/api/settings")
 def get_settings():
     return {
-        "battery_threshold": simulation.anomaly_detector.low_battery_threshold,
         "stuck_threshold_s": simulation.anomaly_detector.stuck_threshold_s,
         "simulation_speed": simulation_speed,
     }
@@ -568,10 +560,6 @@ def get_settings():
 def update_settings(body: dict):
     global simulation_speed
     try:
-        if "battery_threshold" in body:
-            threshold = max(0.0, min(100.0, float(body["battery_threshold"])))
-            simulation.anomaly_detector.low_battery_threshold = threshold
-            simulation.fleet.charge_return_threshold = threshold
         if "stuck_threshold_s" in body:
             stuck = max(0.0, float(body["stuck_threshold_s"]))
             simulation.anomaly_detector.stuck_threshold_s = stuck
@@ -613,9 +601,11 @@ def configure_live_sim(body: dict):
 
     new_sim = Simulation(spec_to_config(spec))
     new_sim.start()
+    # The scenario's battery_threshold is the single source of truth for both
+    # dispatch (charge_return) and low-battery alerting.
+    new_sim.anomaly_detector.low_battery_threshold = spec.battery_threshold
     # Carry runtime settings (Settings page) across the rebuild so they
     # survive a scenario being applied to the live sim.
-    new_sim.anomaly_detector.low_battery_threshold = simulation.anomaly_detector.low_battery_threshold
     new_sim.anomaly_detector.stuck_threshold_s = simulation.anomaly_detector.stuck_threshold_s
     # Reset tracking globals BEFORE swapping the simulation reference to avoid
     # broadcasting stale state on the first tick after reconfigure.
@@ -715,19 +705,6 @@ def get_scenario_result(sid: str):
     if result is None:
         return {"error": "No result yet — run the scenario first"}
     return result
-
-
-@app.get("/api/scenarios/replay/{recording_id}")
-def get_scenario_recording(recording_id: str):
-    """Latest thin recording for a scenario, gzip'd on the wire (browser inflates)."""
-    recording = get_recording(recording_id)
-    if recording is None:
-        return {"error": "Recording not found"}
-    return Response(
-        content=gzip.compress(json.dumps(recording).encode("utf-8"), mtime=0),
-        media_type="application/json",
-        headers={"Content-Encoding": "gzip"},
-    )
 
 
 @app.get("/api/scenarios/{sid}/export")

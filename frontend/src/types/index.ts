@@ -81,10 +81,8 @@ export interface PrologDecision {
   /** Whole-metre assignment cost: raw distance + congestion penalty. */
   effective_cost: number;
   pickup: string;
-  /** Effective priority after any wait-time escalation. */
+  /** Task priority at dispatch time. */
   priority: number;
-  /** Base priority, present only when the KB boosted the task. */
-  base_priority?: number;
   /** How the winner won: nearest | tie_break_battery | congestion_avoided | only_candidate. */
   why?: string;
   /** Which kind of round produced this decision: dispatch | reassignment. */
@@ -137,8 +135,6 @@ export interface PrologStatus {
 /* ------------------------------------------------------------------ */
 
 export interface PrologTuning {
-  /** Sim-seconds before a starving task escalates one priority rank. */
-  wait_boost_after: number;
   /** Virtual metres of cost per unit of congested-corridor exposure. */
   congestion_penalty_per: number;
 }
@@ -250,7 +246,7 @@ export interface ScenarioSpec {
   charge_rate: number;
   battery_drain_rate: number;
   agv_speed: number;
-  algorithm: "astar" | "dijkstra";
+  algorithm: "astar";
   assignment_policy: "first_idle" | "nearest" | "highest_battery" | "round_robin" | "prolog";
   congestion_sensitivity: number;
   reservation_margin_s: number;
@@ -265,7 +261,6 @@ export interface ScenarioSpec {
   warmup_s: number;
   stall_detect_s: number;
   timeline_step_s: number;
-  record_interval_s: number;
   agv_cost_per_hour: number;
   energy_cost_per_battery_pct: number;
   container_seed: Record<string, number> | null;
@@ -333,28 +328,6 @@ export interface ScenarioResult {
   events: LogEvent[];
   engine_version: string;
   scenario_id?: string;
-  recording?: RecordingMeta | null;
-}
-
-export interface RecordingMeta {
-  recording_id: string;
-  frames: number;
-  interval_s: number;
-  sim_seconds: number;
-}
-
-export interface FleetFrame {
-  t: number;
-  fleet: AGV[];
-}
-
-export interface ReplayRecording {
-  recording_id: string;
-  name: string;
-  interval_s: number;
-  sim_seconds: number;
-  graph: GraphData;
-  frames: FleetFrame[];
 }
 
 export interface ScenarioListItem {

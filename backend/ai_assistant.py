@@ -47,17 +47,36 @@ PLAN_KEYWORDS = (
     "arrival rate",
     "task rate",
     "per minute",
+    "use ",
+    "run ",
 )
+
+# A bare "use/run N AGVs" or a numeric sweep range is an explicit, unambiguous
+# fleet-reconfiguration request even though it has no other planning keyword.
+_NUMERIC_FLEET = re.compile(r"\b(\d+)\s*(?:agvs?|vehicles|trucks)\b")
 
 
 def parse_plan_intent(message: str) -> Optional[dict]:
     """Return a planner intent ({kind, overrides|param|values}) or None if the
     message is not a planner question."""
     text = message.lower().strip()
-    # Don't hijack questions (status queries, debugging).
-    if text.endswith("?") or re.match(r"^(what|which|how|why|where|when|is|are|do|does|can|show)\b", text):
+    # A bare "use/run N AGVs" (or a numeric vehicle mention as a question) is an
+    # explicit, unambiguous fleet-reconfiguration request.
+    numeric_fleet = bool(_NUMERIC_FLEET.search(text))
+    # "what if…" / "simulate…" are planner requests, not status questions — keep
+    # them eligible even though they start with "what" or "do".
+    if re.match(r"^(?:what\s+if|what\s+would|what\s+happens|what\s+happened)\b", text):
+        pass
+    # Don't hijack plain questions (status queries, debugging). We intentionally
+    # only reject them when they are clearly informational, not planning phrased
+    # as a question.
+    elif text.endswith("?") and not numeric_fleet:
         return None
-    if not any(k in text for k in PLAN_KEYWORDS):
+    elif not numeric_fleet and re.match(r"^(which|how|why|where|when|is|are|do|does|can|show|what\b)\b", text) and not any(
+        k in text for k in ("what if", "simulate", "scenario", "compare")
+    ):
+        return None
+    if not any(k in text for k in PLAN_KEYWORDS) and not numeric_fleet:
         return None
 
     overrides: dict = {}
@@ -67,11 +86,34 @@ def parse_plan_intent(message: str) -> Optional[dict]:
     if m:
         overrides["fleet_size_delta"] = max(0, min(int(m.group(1)), 99))
     else:
-        m = re.search(r"(?:^|with|use|run|simulate)\D{0,12}(\d+)\s*(?:agv|agvs|vehicles|trucks)\b", text)
+        m = re.search(r"(?:^|with|use|run|simulate|reduce|increase|change|bring|raise|lower|set|scale)\D{0,20}(\d+)\s*(?:agv|agvs|vehicles|trucks)\b", text)
         if m:
             overrides["fleet_size"] = max(1, min(int(m.group(1)), 100))
         elif re.search(r"(?:add|adding|adds|additional|more)\s+(?:more\s+)?(?:agv|agvs|vehicles|trucks)", text):
             return {"kind": "sweep", "param": "fleet_size", "values": []}
+
+    # Fleet multipliers: "double/twice/triple the fleet" or "halve/half/trim/reduce/cut the fleet"
+    mul = None
+    if re.search(r"\b(?:double|twice|duplicate|2x)\b", text):
+        mul = 2.0
+    elif re.search(r"\btriple|3x\b", text):
+        mul = 3.0
+    elif re.search(r"\b(?:halve|half|reduce|reduce by half|cut(?: in half)?|downscale)\b", text):
+        mul = 0.5
+    if mul is not None and "fleet_size" not in overrides and re.search(r"(?:fleet|agvs?|vehicles|trucks|fleet size)", text):
+        overrides["fleet_size_multiplier"] = mul
+
+    # Sweep a numeric range ("sweep fleet size from 6 to 12", "try 8, 10, 12 AGVs")
+    if not overrides:
+        m = re.search(r"(?:sweep|try|test|scan|vary|compare)\s+(?:the\s+)?(?:number\s+of\s+)?(agvs?|vehicles|trucks|fleet|fleet\s+size).{0,20}?(?:from\s+)?(\d+)\s*(?:to|-)\s*(\d+)", text)
+        if m:
+            lo, hi = int(m.group(2)), int(m.group(3))
+            raw = list(range(min(lo, hi), max(lo, hi) + 1, 1 if max(lo, hi) - min(lo, hi) + 1 <= 8 else 2))
+            return {
+                "kind": "sweep",
+                "param": "fleet_size",
+                "values": raw,
+            }
 
     # Battery threshold (require a planning keyword to avoid matching status questions)
     m = re.search(r"batter(?:y|ies).{0,20}?(?:below|under|threshold)\D{0,10}(\d+)", text)
@@ -530,6 +572,7 @@ class AIAssistant:
 
             overrides = dict(intent["overrides"])
             delta = overrides.pop("fleet_size_delta", None)
+            multiplier = overrides.pop("fleet_size_multiplier", None)
             if "charging_stations_remove" in overrides:
                 remove = set(overrides.pop("charging_stations_remove"))
                 overrides["charging_stations"] = [s for s in base_dict["charging_stations"] if s not in remove]
@@ -538,6 +581,8 @@ class AIAssistant:
                 overrides["charging_stations"] = [s for s in base_dict["charging_stations"] if s in keep]
 
             data = {**base_dict, **overrides}
+            if multiplier is not None:
+                data["fleet_size"] = max(1, min(round(base.fleet_size * multiplier), 100))
             if delta is not None:
                 data["fleet_size"] = base.fleet_size + delta
             data["seeds"] = 1
@@ -573,25 +618,47 @@ class AIAssistant:
         del self.chat_history[:-40]  # keep at most 40 messages (20 exchanges)
 
     async def _call_model(self, messages: list[dict]) -> Optional[dict]:
+        """POST a chat request with tool definitions.
+
+        Retries a few times on transient 429 (token) / 5xx rate-limits and
+        connection errors, so a busy free-tier provider can't silently kill a
+        tool round. Returns the JSON body on success, or None on a persistent
+        failure so callers can degrade to the offline planner path.
+        """
         client = await self._get_http_client()
-        resp = await client.post(
-            self._get_chat_endpoint(),
-            headers=self._get_request_headers(),
-            json={
-                "model": self.model,
-                "messages": messages,
-                "stream": False,
-                "max_tokens": 1024,
-                "temperature": 0.2,
-                "tools": _TOOL_DEFS,
-            },
-        )
-        if resp.status_code != 200:
+        payload = {
+            "model": self.model,
+            "messages": messages,
+            "stream": False,
+            "max_tokens": 1024,
+            "temperature": 0.2,
+            "tools": _TOOL_DEFS,
+        }
+        last_exc = None
+        for attempt in range(3):
+            try:
+                resp = await client.post(
+                    self._get_chat_endpoint(),
+                    headers=self._get_request_headers(),
+                    json=payload,
+                )
+            except (httpx.ConnectError, httpx.TimeoutException) as exc:
+                last_exc = exc
+                await asyncio.sleep(0.5 * (attempt + 1))
+                continue
+            if resp.status_code == 200:
+                try:
+                    return resp.json()
+                except ValueError:
+                    return None
+            if resp.status_code in (429, 500, 502, 503, 504):
+                # Rate-limited / transient server error — back off and retry.
+                await asyncio.sleep(0.8 * (attempt + 1))
+                continue
+            # 4xx (e.g. 400 invalid request) is not transient — never retry.
             return None
-        try:
-            return resp.json()
-        except ValueError:
-            return None
+        print(f"AI provider request failed after retries: {last_exc or 'provider error'}", flush=True)
+        return None
 
     async def _chat_with_tools(self, message: str, fleet_state: dict) -> Optional[str]:
         """LLM-with-tools loop: the model inspects live state and/or runs the

@@ -86,7 +86,6 @@ def main() -> None:
         tasks,
         sim.graph,
         FLOOR,
-        sim_time=sim.sim_time,
         hot_nodes=sim._hot_nodes(),
         distances=sim._dispatch_distances(agvs, tasks),
     )
@@ -113,9 +112,8 @@ def main() -> None:
 
     print("\n[5] DECISIONS  (parsed back into Python — what /api/prolog/status returns)")
     for d in res["decisions"]:
-        boosted = f"  base_priority {d['base_priority']} escalated" if "base_priority" in d else ""
         print(f"        {d['task_id']} -> {d['agv_id']}  cost {d['effective_cost']}m  "
-              f"why={d['why']}{boosted}")
+              f"why={d['why']}")
 
     print("\n[6] WHY THIS IS 'LOGIC PROGRAMMING'")
     print("    Imperative (Python 'nearest' policy):")

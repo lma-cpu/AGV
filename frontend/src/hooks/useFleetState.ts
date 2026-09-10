@@ -21,8 +21,8 @@ export interface AgvMotionState {
  * routes stay in sync.
  */
 export function useFleetState(): Map<string, AgvMotionState> {
-  const fleet = useStore((s) => s.replayFleet ?? s.fleet);
-  const nodes = useStore((s) => (s.replayGraph ?? s.graph).nodes);
+  const fleet = useStore((s) => s.fleet);
+  const nodes = useStore((s) => s.graph.nodes);
 
   return useMemo(() => {
     const nm = new Map<string, { x: number; y: number }>();

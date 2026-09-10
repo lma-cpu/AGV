@@ -1,6 +1,6 @@
 # HarborFlow — AGV Fleet Management System
 
-A full-stack simulation and operations dashboard for an Automated Guided Vehicle (AGV) fleet at a container port. HarborFlow combines a deterministic port simulation engine (FastAPI + Python), a live 2D/3D visualization (React + Three.js), an interactive routing lab (A\* vs Dijkstra), a what-if scenario planner with replay, and an AI overseer assistant.
+A full-stack simulation and operations dashboard for an Automated Guided Vehicle (AGV) fleet at a container port. HarborFlow combines a deterministic port simulation engine (FastAPI + Python), a live 2D/3D visualization (React + Three.js), an interactive routing lab (A\* vs Dijkstra), a what-if scenario planner, and an AI overseer assistant.
 
 ---
 
@@ -45,7 +45,7 @@ Key capabilities:
 - **Live fleet simulation** — AGVs move node-to-node with space-time reservations, congestion-aware routing, low-battery charging trips, and crane-based rescue of disabled vehicles.
 - **Prolog dispatch** — an optional assignment policy that decides which AGV takes each task inside SWI-Prolog (a `dispatch.pl` knowledge base), with a `/api/prolog/status` endpoint that explains the rule chain behind every assignment.
 - **Pathfinding lab** — the Operations view lets you pick a start/goal and animates A\* vs Dijkstra step by step with congestion overlay.
-- **What-if planner** — create parameterized scenarios, run them headlessly (seeded + deterministic), sweep a parameter, compare scenarios side by side, export CSV, and replay recorded runs.
+- **What-if planner** — create parameterized scenarios, run them headlessly (seeded + deterministic), sweep a parameter, compare scenarios side by side, and export CSV.
 - **AI assistant** — chat overlay. Planner-style questions ("simulate 6 more AGVs", "sweep fleet sizes 6, 8, 10") are executed against the what-if planner via LLM tool-calling (regex fallback), and the assistant is grounded in live state through read-only tools (KPIs, fleet status, anomalies, event search); everything else goes to an LLM provider (OpenRouter, or any OpenAI-compatible local server).
 - **Auth** — optional single-admin authentication gating all `/api` routes and the WebSocket handshake.
 - **Analytics & reports** — KPIs (throughput, latency, utilization, downtime, cost), battery/charging reports and task-fulfillment reports with CSV export.
@@ -146,7 +146,6 @@ Notes:
 │  │    ├─ TaskManager (tasks.py) — pending/active/completed          │
 │  │    └─ AnomalyDetector (alerts.py) — rule-based anomalies         │
 │  ├─ ScenarioPlanner (scenarios.py) → ScenarioStore (SQLite)        │
-│  │     + recordings/ (.json.gz) — isolated seeded runs, replay     │
 │  └─ AIAssistant (ai_assistant.py) — plan-intent rules or LLM        │
 └─────────────────────────────────────────────────────────────────────┘
 ```
@@ -358,7 +357,6 @@ A scenario is a fully-parameterized, headless simulation run. Runs are isolated,
 | `warmup_s` | 60.0 | ≥0 (KPI warmup window) |
 | `stall_detect_s` | 300.0 | ≥10 |
 | `timeline_step_s` | 30.0 | 5–600 |
-| `record_interval_s` | 0.5 | 0.1–10 |
 | `agv_cost_per_hour` / `energy_cost_per_battery_pct` | 25.0 / 0.05 | ≥0 |
 
 Validation & mapping:
@@ -369,20 +367,14 @@ Validation & mapping:
 
 Runner:
 
-- `RunResult` dataclass — `seed`, `termination_reason`, `sim_seconds`, `wall_time_ms`, `kpis`, `timeline`, `events`, `frames?`, `graph?`.
+- `RunResult` dataclass — `seed`, `termination_reason`, `sim_seconds`, `wall_time_ms`, `kpis`, `timeline`, `events`.
 - `_sample(sim, t)` — timeline point (counts, `avg_battery`, `max_queue`).
 - `_percentile(sorted_vals, p)` — nearest-rank percentile.
 - `_compute_kpis(sim, spec, timeline)` — like `Simulation.kpis()` but warmup-adjusted: `moves_per_hour` and costs only count tasks completed at/after `warmup_s`; `sim_hours = (sim_time − warmup)/3600`.
-- `run_single(spec, seed, dt=0.1, record, record_interval_s)` — runs one seeded instance to termination. Sampling on `timeline_step_s`; recording snapshots of AGV fleet on `record_interval_s`, deduplicated by `_frame_signature` (id/x/y/status/battery/path_index/current_node/towing) and capped at `_MAX_RECORD_FRAMES = 120_000`. Termination: `time_cap` at `sim_time_cap`; `all_completed` when created==completed and nothing pending/active; `stalled` when pending remains, nothing active/en-route, and `t − last_completion ≥ stall_detect_s`.
-- `run_spec(spec, record=False, record_interval_s=None)` — validates, runs `seeds` repetitions (records only on the last seed), aggregates via `_aggregate`, and if recording stores a thin replay (see below). Returns the full result dict: `{name, spec, runs[], aggregated, timeline, events, engine_version, recording?}`.
+- `run_single(spec, seed, dt=0.1)` — runs one seeded instance to termination. Sampling on `timeline_step_s`. Termination: `time_cap` at `sim_time_cap`; `all_completed` when created==completed and nothing pending/active; `stalled` when pending remains, nothing active/en-route, and `t − last_completion ≥ stall_detect_s`.
+- `run_spec(spec)` — validates, runs `seeds` repetitions, aggregates via `_aggregate`. Returns the full result dict: `{name, spec, runs[], aggregated, timeline, events, engine_version}`.
 - `_aggregate(runs)` — per-KPI `{mean, p95, min, max, std}`; timeline averaged across runs at the minimum common length.
 - `summarize_result(result)` — terse plain-text summary used by the AI assistant.
-
-Replay recording (thin, gzip'd, LRU):
-
-- In-memory LRU `OrderedDict` capped at `_MAX_RECORDINGS = 12`, backed by gzip files in `backend/scenario_data/recordings/` (disk cap `_RECORDING_FILE_CAP = 300` files). Writing is best-effort (errors ignored; in-memory copy still serves reads).
-- `_store_recording(rid, payload)` / `get_recording(rid)` / `prune_recording(rid)` manage both layers.
-- A recording is `{recording_id, name, interval_s, sim_seconds, graph, frames}` where frames are `{t, fleet}` snapshots — exactly the wire format the 2D/3D maps consume live, so the frontend can replay them by pushing frames through the same store fields (`replayFleet`, `replayGraph`).
 
 Persistence — `ScenarioStore` (stdlib `sqlite3`, `check_same_thread=False`):
 
@@ -391,8 +383,8 @@ Persistence — `ScenarioStore` (stdlib `sqlite3`, `check_same_thread=False`):
 
 Facade — `ScenarioPlanner(store, live_sim=None)`:
 
-- `create` / `list` / `delete` (also prunes the recording for the deleted latest result) / `get_result`.
-- `run_scenario(sid)` — runs a stored spec with `record=True`, saves, returns result.
+- `create` / `list` / `delete` / `get_result`.
+- `run_scenario(sid)` — runs a stored spec, saves, returns result.
 - `run_spec(spec)` — direct run (AI assistant path).
 - `compare(ids)` — re-runs each stored scenario fresh and returns comparison rows.
 - `sweep(base, param, values)` — validates the param is a `ScenarioSpec` field, mutates one field per value, names each run `"{name} · {param}={value}"`, returns `{rows}`.
@@ -453,7 +445,7 @@ All routes are listed in the [REST API Reference](#rest-api-reference). Highligh
 - `/api/sim/configure` — rebuilds the live sim from a spec: validate → `Simulation(spec_to_config(spec))`, `start()`, swap the global, set `active_spec`, and point `planner.live` at the new instance.
 - `/api/agv/{id}/replan` — `force_charge` routes to a charger, otherwise replans the current destination; both log a `reroute` event.
 - `/api/tasks/{id}/assign` — manual assignment with "No path found" handling.
-- `/api/scenarios/*` — full what-if CRUD + run/sweep/compare/export/replay.
+- `/api/scenarios/*` — full what-if CRUD + run/sweep/compare/export.
 - `/api/scenarios/{sid}/export` — builds a CSV with the scenario header, per-KPI aggregates (`mean/p95/min/max/std`), and the averaged timeline.
 
 ---
@@ -517,7 +509,6 @@ Base URL: `http://localhost:8000`
 | GET | `/api/scenarios/{sid}` | spec + latest result |
 | DELETE | `/api/scenarios/{sid}` | `{deleted: bool}` |
 | GET | `/api/scenarios/{sid}/result` | latest result or `{error}` |
-| GET | `/api/scenarios/replay/{recording_id}` | gzip'd replay recording (Content-Encoding: gzip) |
 | GET | `/api/scenarios/{sid}/export` | `{filename, content}` CSV |
 
 ---
@@ -546,13 +537,13 @@ Stack: React 19, Vite 8, TypeScript, three, framer-motion, zustand, lucide-react
 
 ### State, hooks & helpers
 
-- **`stores/useStore.ts`** — the global zustand store: `graph`, `fleet`, `events`, `tasks`, `selectedAgvId`, `aiChatOpen`, `aiUnread`, `notifications`, `view`, `startNode`/`endNode`, `searchQuery`, `dark`, `aiChatMessages`, `replayFleet`/`replayGraph`/`clearReplay`, `kpis`, `simTime`, `activeSpec`, plus all setters. The replay fields let recorded scenario runs be pushed through the same rendering pipeline as live fleet state.
+- **`stores/useStore.ts`** — the global zustand store: `graph`, `fleet`, `events`, `tasks`, `selectedAgvId`, `aiChatOpen`, `aiUnread`, `notifications`, `view`, `startNode`/`endNode`, `searchQuery`, `dark`, `aiChatMessages`, `kpis`, `simTime`, `activeSpec`, plus all setters.
 - **`stores/useAuth.ts`** — `authRequired`, `booting`; `hydrate()` reads localStorage key `harborflow.auth` (persistent, "remember me") then sessionStorage `harborflow.auth.session`; `apply(token, user, role, remember)` writes accordingly; `logout()`.
 - **`hooks/useWebSocket.ts`** — REST bootstrap + WebSocket live sync (see [WebSocket Protocol](#websocket-protocol)). In dev it pins the API/WS to `127.0.0.1:8000` (avoids proxy/allowed-host quirks with `localhost`); otherwise it uses `window.location.host`.
-- **`hooks/useFleetState.ts`** — derives per-AGV motion state `{currentNode, targetNode, path, progress}` (progress is the projection of the live x,y onto the current edge) and exports `AGV_TWEEN = {duration: 0.25, ease: "easeInOut"}`. Consumed by both map renders (isometric hero + 2D yard) via `replayFleet ?? fleet`, `replayGraph ?? graph`.
+- **`hooks/useFleetState.ts`** — derives per-AGV motion state `{currentNode, targetNode, path, progress}` (progress is the projection of the live x,y onto the current edge) and exports `AGV_TWEEN = {duration: 0.25, ease: "easeInOut"}`. Consumed by both map renders (isometric hero + 2D yard).
 - **`hooks/usePanZoom.ts`** — shared pan/zoom controller (defaults view 1050×560, minZoom 0.5, maxZoom 2.5, zoomStep 0.25, wheelStep 0.1). Cursor-anchored wheel zoom, letterbox-aware pan clamping, `zoom=1` = fit.
 - **`api/request.ts`** — `apiReq<T>(url, init)` attaches `Authorization: Bearer <token>`; on 401 logs out and throws; surfaces the server `error` field or `Request failed: {status}`.
-- **`api/auth.ts` / `api/sim.ts` / `api/planner.ts`** — typed wrappers for the endpoint groups above (planner includes `fetchRecording` for replay).
+- **`api/auth.ts` / `api/sim.ts` / `api/planner.ts`** — typed wrappers for the endpoint groups above.
 - **`helpers/battery.ts`** — `batteryColor(level)` (>50 green, ≥20 amber, else red); `isChargingOrRouting`.
 - **`helpers/fleet.ts`** — `agvsOnly`, `cranesOnly`, `activeCount`, `fleetActive`.
 - **`helpers/yard.ts`** — `BLOCK_AREAS` (Blocks A–F bounding boxes), `nodeColor`/`agvColor`/`craneColor`/`congestionColor` (driven by CSS variables so light/dark just work), and `toWorld(x, y, height?)` mapping graph coords → 3D (x→X, y→Z).
@@ -563,10 +554,10 @@ Stack: React 19, Vite 8, TypeScript, three, framer-motion, zustand, lucide-react
 - **Dashboard (`DashboardView.tsx` + `HeroScene.tsx` + `charts.tsx`)** — KPI stat strip (clickable per-tone), battery breakdown, task bars, alert/event feed with grouping (60s window) and severity dots. KPIs rendered with `CountUp`/`ScrambleText`.
 - **Fleet (`FleetView.tsx`)** — AGV list with battery bars, status detail, live route display, and replan / charge-now actions (`POST /api/agv/{id}/replan` with `force_charge`).
 - **Tasks (`TasksView.tsx`)** — pending/active/completed columns, priority ranking (emergency→low) with color tones, create-task form, and assign-to-AGV action.
-- **Operations (`YardView.tsx` + `Map/PortMap.tsx`)** — the routing lab: interactive pan/zoom map, live AGVs + congestion overlay, and an A\* vs Dijkstra search UI (start/goal pickers wired to store `startNode`/`endNode`) that animates open/closed/current/final-path phases and reports nodes expanded, cost and planning time. Also exposes the recording replay (astro popup) and the charging/routing telemetry stats.
+- **Operations (`YardView.tsx` + `Map/PortMap.tsx`)** — the routing lab: interactive pan/zoom map, live AGVs + congestion overlay, and an A\* vs Dijkstra search UI (start/goal pickers wired to store `startNode`/`endNode`) that animates open/closed/current/final-path phases and reports nodes expanded, cost and planning time. Also exposes the charging/routing telemetry stats.
 - **Analytics (`AnalyticsView.tsx`)** — status split, average battery/speed, lane-load buckets (`main`/`secondary`/`quay` zones), KPI cards (Donut/Gauge/AreaChart/Bars).
 - **Reports (`ReportsView.tsx`)** — "Battery & Charging Report" and "Task Fulfillment Report" with per-AGV rows and CSV download (`downloadText` builds a Blob and clicks an anchor). Print via `window.print`.
-- **Simulation (`SimulationView.tsx`)** — full scenario editor. Ships a `DEFAULT_SPEC` (fleet 8, cranes 2, threshold 35, rate 8, drain 0.25, speed 2, astar, first_idle, congestion 0.15, margin 6, all 4 charge stations, arrival mode 1/min, 12 tasks, 1 seed, 7200s cap, 60s warmup, 300s stall, 30s timeline, 0.5s recording, $25/hr, $0.05/pct). Apply-to-live (`POST /api/sim/configure`), run-as-scenario, sweep and compare actions; simulation speed selector `SPEEDS = [0.25, 0.5, 1, 2, 4]`; sim clock display (HH:MM:SS).
+- **Simulation (`SimulationView.tsx`)** — full scenario editor. Ships a `DEFAULT_SPEC` (fleet 8, cranes 2, threshold 35, rate 8, drain 0.25, speed 2, astar, first_idle, congestion 0.15, margin 6, all 4 charge stations, arrival mode 1/min, 12 tasks, 1 seed, 7200s cap, 60s warmup, 300s stall, 30s timeline, $25/hr, $0.05/pct). Apply-to-live (`POST /api/sim/configure`), run-as-scenario, sweep and compare actions; simulation speed selector `SPEEDS = [0.25, 0.5, 1, 2, 4]`; sim clock display (HH:MM:SS).
 - **Settings (`SettingsView.tsx`)** — loads/saves `GET/PUT /api/settings` (battery threshold, stuck threshold, sim speed) and configures the AI provider (base URL + model), with saved/unsaved badge.
 - **AI Chat (`AI/AIChat.tsx`)** — floating panel, auto-growing input, suggestion chips ("Fleet status", "Low battery"), `GET /api/ai/health` polled every 15s to show online/offline, drag handle, per-session message history in the store.
 - **Layout (`layout/TopNav.tsx`)** — nav (Dashboard/Fleet/Tasks/Operations/Analytics/Reports/Simulation), mouse-follow glow, notifications bell (grouped, ISO-formatted), global search, dark-mode toggle, AI shortcut, settings, logout. `ui/ui.tsx` provides `Card` (optional 3D hover tilt), `CardLabel/CardTitle`, `StatusBadge`, `ProgressBar`, `CountUp`, `ScrambleText`, `GlowButton`, `Stat`, `PageHeader`, and `Map/PanZoomControls.tsx` provides zoom/fit HUD buttons.
@@ -595,7 +586,6 @@ Stack: React 19, Vite 8, TypeScript, three, framer-motion, zustand, lucide-react
 | Path | Contents | Git status |
 |---|---|---|
 | `backend/scenario_data/scenarios.db` | SQLite — `scenarios` + `results` tables (what-if planner) | ignored (regenerable) |
-| `backend/scenario_data/recordings/*.json.gz` | gzip'd replay recordings (disk cache, capped at 300) | ignored (regenerable) |
 | `rag_data/` | ChromaDB vector store directory (RAG data) | ignored (regenerable) |
 | `frontend/dist/` | Production build output | ignored |
 
